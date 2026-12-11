@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Where We Go</title>
+<meta name="description" content="Vote on where to go on our trip — want, maybe or skip each spot, watch the reel, and get directions.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root{
+    --bg:#faf8f3; --card:#fff; --ink:#1d1d1b; --muted:#6b6a64; --line:#e7e4db;
+    --want:#0f9d58; --want-bg:#e9f5ec; --maybe:#b9801a; --maybe-bg:#fbf1dd;
+    --skip:#8a8a84; --skip-bg:#f0efe9; --accent:#185fa5; --accent-bg:#e7f0fb;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  a{color:var(--accent)}
+  .wrap{max-width:560px;margin:0 auto;padding:0 12px 48px}
+  header{position:sticky;top:0;z-index:500;background:rgba(250,248,243,.94);
+    backdrop-filter:blur(8px);padding:12px 12px 8px;margin:0 -12px 8px;border-bottom:1px solid var(--line)}
+  .hrow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .brand{font-size:19px;font-weight:700;letter-spacing:-.01em;margin:0}
+  .brand small{font-weight:500;color:var(--muted);font-size:12px;letter-spacing:.06em}
+  .sub{font-size:13px;color:var(--muted);margin:2px 0 0}
+  .who{font-size:12px;color:var(--muted)}
+  .who b{color:var(--ink);font-weight:600}
+  .who a{cursor:pointer;text-decoration:underline}
+  .tabs{display:flex;gap:6px;margin-top:10px}
+  .tab{flex:0 0 auto;border:1px solid var(--line);background:var(--card);border-radius:999px;
+    padding:6px 14px;font-size:13px;font-weight:600;cursor:pointer;color:var(--muted)}
+  .tab.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .spacer{flex:1}
+  .mini{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;
+    font-size:12px;font-weight:600;cursor:pointer;color:var(--muted)}
+  .count{font-size:12px;color:var(--muted);margin:2px 2px 10px}
+  #map{height:62vh;min-height:360px;border-radius:14px;border:1px solid var(--line);display:none}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 12px;overflow:hidden}
+  .card.flash{animation:fl 1.4s ease}
+  @keyframes fl{0%,100%{box-shadow:0 0 0 0 rgba(24,95,165,0)}30%{box-shadow:0 0 0 3px rgba(24,95,165,.35)}}
+  .chd{display:flex;align-items:flex-start;gap:10px;padding:12px 14px 6px}
+  .dot{width:12px;height:12px;border-radius:50%;margin-top:4px;flex:0 0 auto}
+  .nm{font-size:16px;font-weight:600;margin:0;line-height:1.25}
+  .meta{font-size:12px;color:var(--muted);margin:2px 0 0;text-transform:capitalize}
+  .rank{margin-left:auto;font-size:11px;color:var(--muted);white-space:nowrap}
+  .reel{margin:4px 14px 2px;border-radius:12px;overflow:hidden;background:#efece4}
+  .reelbtn{display:flex;align-items:center;justify-content:center;gap:8px;height:120px;width:100%;
+    border:0;background:#efece4;color:#55534c;font-size:13px;font-weight:600;cursor:pointer}
+  .reelbtn .ic{width:36px;height:36px;border-radius:50%;background:#1d1d1b;color:#fff;
+    display:flex;align-items:center;justify-content:center;font-size:17px}
+  .reel iframe,.reel blockquote{margin:0 auto!important}
+  .vrow{display:flex;gap:8px;padding:10px 14px 6px}
+  .vb{flex:1;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px 0;
+    cursor:pointer;font-size:13px;font-weight:600;color:var(--muted);display:flex;flex-direction:column;
+    align-items:center;gap:2px;line-height:1}
+  .vb .n{font-size:12px;font-weight:700}
+  .vb[data-c=want].on{background:var(--want-bg);border-color:var(--want);color:var(--want)}
+  .vb[data-c=maybe].on{background:var(--maybe-bg);border-color:var(--maybe);color:var(--maybe)}
+  .vb[data-c=skip].on{background:var(--skip-bg);border-color:var(--skip);color:#55534c}
+  .who-list{padding:2px 14px 8px;font-size:12px;line-height:1.5}
+  .wl{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:4px}
+  .wl .lbl{min-width:46px;font-weight:700}
+  .wl[data-c=want] .lbl{color:var(--want)} .wl[data-c=maybe] .lbl{color:var(--maybe)} .wl[data-c=skip] .lbl{color:var(--skip)}
+  .chip{padding:2px 8px;border-radius:999px;background:#f0efe9;color:#55534c;font-weight:500}
+  .wl[data-c=want] .chip{background:var(--want-bg);color:#0b6e3e}
+  .wl[data-c=maybe] .chip{background:var(--maybe-bg);color:#8a5e10}
+  .chip.me{font-weight:700;outline:1px solid rgba(0,0,0,.12)}
+  .none{color:#b4b2a9}
+  .dir{display:block;margin:4px 14px 14px;text-align:center;border:1px solid var(--accent);
+    background:var(--accent-bg);color:var(--accent);border-radius:10px;padding:10px 0;font-size:13px;
+    font-weight:600;text-decoration:none}
+  .morereels{padding:0 14px 10px;font-size:12px;color:var(--muted)}
+  .morereels a{margin-right:10px}
+  .ov{position:fixed;inset:0;background:rgba(20,19,17,.55);display:flex;align-items:center;
+    justify-content:center;z-index:1000;padding:20px}
+  .modal{background:#fff;border-radius:16px;padding:22px;max-width:360px;width:100%;text-align:center}
+  .modal h2{margin:0 0 6px;font-size:20px}
+  .modal p{margin:0 0 16px;color:var(--muted);font-size:14px}
+  .modal input{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:10px;font-size:16px;margin:0 0 12px}
+  .modal button{width:100%;padding:12px;border:0;border-radius:10px;background:var(--ink);color:#fff;
+    font-size:15px;font-weight:600;cursor:pointer}
+  .modal .err{color:#c0392b;font-size:13px;min-height:16px;margin:-6px 0 8px}
+  .offline{background:#fbf1dd;color:#8a5e10;border:1px solid #efd9a7;border-radius:10px;
+    padding:8px 12px;font-size:12px;margin:0 0 10px;display:none}
+  .leaflet-popup-content{font-size:13px}
+  .pp b{font-size:14px} .pp button{margin-top:6px;border:1px solid var(--line);background:#fff;
+    border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="hrow">
+      <div>
+        <p class="brand">Where We Go <small>WWG</small></p>
+        <p class="sub" id="trip-sub">Loading…</p>
+        <select id="trip-pick" style="display:none;margin-top:4px;font-size:13px;padding:4px 6px;border:1px solid var(--line);border-radius:8px;background:#fff"></select>
+      </div>
+      <div class="who" id="who"></div>
+    </div>
+    <div class="tabs">
+      <button class="tab on" id="tab-list">List</button>
+      <button class="tab" id="tab-map">Map</button>
+      <span class="spacer"></span>
+      <button class="mini" id="resort">↻ Most wanted</button>
+    </div>
+  </header>
+
+  <div class="offline" id="offline">Can’t reach the vote server right now — you can still browse; votes won’t save until it’s back.</div>
+  <p class="count" id="count"></p>
+  <div id="map"></div>
+  <div id="list"></div>
+</div>
+
+<div class="ov" id="gate" style="display:none">
+  <div class="modal">
+    <h2>What’s your name?</h2>
+    <p>So everyone can see who wants to go where. First name is fine — make it unique in your group.</p>
+    <div class="err" id="gate-err"></div>
+    <input id="gate-input" placeholder="e.g. Dana" maxlength="24" autocomplete="off">
+    <button id="gate-go">Start voting</button>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL = "https://lrmjtlqbpojiqrptkklr.supabase.co";
+const SUPABASE_KEY = "sb_publishable_ISzhFe6iTag-HZbzfUgYAQ_EerEAr3v";
+const TABLE = "bangkok_votes";
+const CHOICES = ["want","maybe","skip"];
+const LABEL = {want:"Want",maybe:"Maybe",skip:"Skip"};
+
+let sb=null; try{ sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY); }catch(e){}
+let trip=null, places=[], voter=localStorage.getItem("wwg_voter")||"";
+let allTrips=[], currentChannel=null;
+let votes={};           // place_id -> {want:Set,maybe:Set,skip:Set}
+const cardEls={};       // place.id -> card element
+let igLoaded=false;
+
+const $ = s=>document.querySelector(s);
+const esc = s=>{const d=document.createElement("div");d.textContent=s==null?"":s;return d.innerHTML;};
+const pid = p => `${trip.slug}:${p.id}`;
+
+function showGate(prefill){
+  $("#gate").style.display="flex";
+  const inp=$("#gate-input"); inp.value=prefill||""; inp.focus();
+}
+$("#gate-go").onclick=()=>{
+  const v=$("#gate-input").value.trim();
+  if(v.length<1){ $("#gate-err").textContent="Enter a name first"; return; }
+  voter=v; localStorage.setItem("wwg_voter",v);
+  $("#gate").style.display="none"; renderWho();
+};
+$("#gate-input").addEventListener("keydown",e=>{ if(e.key==="Enter")$("#gate-go").click(); });
+
+function renderWho(){
+  $("#who").innerHTML = voter
+    ? `You’re <b>${esc(voter)}</b> · <a id="rename">change</a>`
+    : `<a id="rename">add your name</a>`;
+  $("#rename").onclick=()=>showGate(voter);
+}
+
+async function loadTrips(){
+  allTrips = await fetch("trips.json").then(r=>r.json());
+  const pick=$("#trip-pick");
+  pick.innerHTML = allTrips.map(t=>`<option value="${esc(t.slug)}">${esc(t.name)}</option>`).join("");
+  pick.style.display = allTrips.length>1 ? "inline-block" : "none";
+  pick.onchange=()=>{ location.hash=pick.value; };
+}
+async function loadTripData(slug){
+  const meta = allTrips.find(t=>t.slug===slug) || allTrips[0];
+  trip = await fetch(meta.file).then(r=>r.json());
+  places = trip.places;
+  $("#trip-pick").value = trip.slug;
+  $("#trip-sub").textContent = `${trip.name} · ${places.length} places from our saves`;
+  document.title = `Where We Go · ${trip.name}`;
+}
+
+function emptyTally(){const o={};CHOICES.forEach(c=>o[c]=new Set());return o;}
+async function loadVotes(){
+  votes={}; places.forEach(p=>votes[pid(p)]=emptyTally());
+  if(!sb) return;
+  try{
+    const {data,error} = await sb.from(TABLE).select("place_id,voter,choice").like("place_id",`${trip.slug}:%`);
+    if(error) throw error;
+    data.forEach(r=>{ if(votes[r.place_id] && votes[r.place_id][r.choice]) votes[r.place_id][r.choice].add(r.voter); });
+    $("#offline").style.display="none";
+  }catch(e){ $("#offline").style.display="block"; }
+}
+
+function wantCount(p){return votes[pid(p)].want.size;}
+
+function chipHTML(set){
+  return [...set].sort((a,b)=> a===voter?-1:b===voter?1:a.localeCompare(b))
+    .map(n=>`<span class="chip${n===voter?" me":""}">${esc(n===voter?"You":n)}</span>`).join("");
+}
+
+function updateTally(p){
+  const el=cardEls[p.id]; if(!el) return; const t=votes[pid(p)];
+  CHOICES.forEach(c=>{
+    el.querySelector(`.vb[data-c=${c}] .n`).textContent = t[c].size;
+    const on = t[c].has(voter);
+    el.querySelector(`.vb[data-c=${c}]`).classList.toggle("on",on);
+    const wl=el.querySelector(`.wl[data-c=${c}] .names`);
+    wl.innerHTML = t[c].size ? chipHTML(t[c]) : `<span class="none">—</span>`;
+  });
+  el.querySelector(".rank").textContent = t.want.size ? `♥ ${t.want.size}` : "";
+}
+
+function buildCard(p){
+  const el=document.createElement("div"); el.className="card"; el.dataset.id=p.id;
+  const dir=`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
+  const extra = p.reels.slice(1).map((u,i)=>`<a href="${esc(u)}" target="_blank" rel="noopener">reel ${i+2}</a>`).join("");
+  el.innerHTML=`
+    <div class="chd">
+      <span class="dot" style="background:${esc(p.color)}"></span>
+      <div><p class="nm">${esc(p.name)}</p><p class="meta">${esc(p.city)} · ${esc(p.cat)}</p></div>
+      <span class="rank"></span>
+    </div>
+    <div class="reel">
+      <button class="reelbtn"><span class="ic">▶</span> Watch reel</button>
+    </div>
+    ${extra?`<div class="morereels">More: ${extra}</div>`:""}
+    <div class="vrow">
+      ${CHOICES.map(c=>`<button class="vb" data-c="${c}">${LABEL[c]}<span class="n">0</span></button>`).join("")}
+    </div>
+    <div class="who-list">
+      ${CHOICES.map(c=>`<div class="wl" data-c="${c}"><span class="lbl">${c}</span><span class="names"><span class="none">—</span></span></div>`).join("")}
+    </div>
+    <a class="dir" href="${dir}" target="_blank" rel="noopener">Directions ›</a>`;
+  el.querySelector(".reelbtn").onclick=e=>playReel(e.currentTarget,p.reels[0]);
+  CHOICES.forEach(c=> el.querySelector(`.vb[data-c=${c}]`).onclick=()=>vote(p,c));
+  cardEls[p.id]=el; return el;
+}
+
+function playReel(btn,url){
+  const box=btn.parentElement; box.style.background="#fff";
+  const bq=document.createElement("blockquote");
+  bq.className="instagram-media"; bq.setAttribute("data-instgrm-permalink",url);
+  bq.setAttribute("data-instgrm-version","14");
+  bq.style.cssText="width:100%;min-width:0;margin:0;";
+  const fb=document.createElement("div"); fb.style.cssText="padding:10px 14px;font-size:13px";
+  fb.innerHTML=`Loading reel… <a href="${esc(url)}" target="_blank" rel="noopener">open in Instagram</a>`;
+  box.innerHTML=""; box.appendChild(bq); box.appendChild(fb);
+  const go=()=>{ try{window.instgrm.Embeds.process();}catch(e){} };
+  if(igLoaded && window.instgrm){ go(); }
+  else{ const s=document.createElement("script"); s.src="https://www.instagram.com/embed.js";
+        s.onload=()=>{igLoaded=true;go();}; document.body.appendChild(s); igLoaded=true; }
+}
+
+async function vote(p,choice){
+  if(!voter){ showGate(""); return; }
+  if(!sb){ $("#offline").style.display="block"; return; }
+  const t=votes[pid(p)]; CHOICES.forEach(c=>t[c].delete(voter)); t[choice].add(voter); updateTally(p);
+  try{
+    const {error}=await sb.from(TABLE).upsert(
+      {place_id:pid(p),voter,choice,updated_at:new Date().toISOString()},
+      {onConflict:"place_id,voter"});
+    if(error) throw error;
+    $("#offline").style.display="none";
+  }catch(e){ $("#offline").style.display="block"; }
+}
+
+function renderList(sort){
+  const list=$("#list"); const arr=[...places];
+  if(sort) arr.sort((a,b)=> wantCount(b)-wantCount(a) || a.name.localeCompare(b.name));
+  list.innerHTML="";
+  arr.forEach(p=> list.appendChild(cardEls[p.id]||buildCard(p)));
+  arr.forEach(updateTally);
+  updateCount();
+}
+function updateCount(){
+  const mine=places.filter(p=>CHOICES.some(c=>votes[pid(p)][c].has(voter))).length;
+  $("#count").textContent = voter ? `You’ve voted on ${mine} of ${places.length}.` : `${places.length} places.`;
+}
+
+// map
+let map=null, markers={};
+function initMap(){
+  map=L.map("map",{scrollWheelZoom:true}).setView(trip.center,trip.zoom);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    {maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
+  places.forEach(p=>{
+    const m=L.circleMarker([p.lat,p.lng],{radius:8,weight:2,color:"#fff",fillColor:p.color,fillOpacity:1}).addTo(map);
+    m.bindPopup(`<div class="pp"><b>${esc(p.name)}</b><br><span style="color:#6b6a64">${esc(p.cat)}</span><br><button>See reel & vote ›</button></div>`);
+    m.on("popupopen",ev=>{ ev.popup.getElement().querySelector("button").onclick=()=>jumpTo(p); });
+    markers[p.id]=m;
+  });
+}
+function jumpTo(p){
+  showView("list");
+  const el=cardEls[p.id]; if(!el) return;
+  el.scrollIntoView({behavior:"smooth",block:"center"});
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+function showView(v){
+  const onMap=v==="map";
+  $("#map").style.display=onMap?"block":"none";
+  $("#list").style.display=onMap?"none":"block";
+  $("#tab-map").classList.toggle("on",onMap);
+  $("#tab-list").classList.toggle("on",!onMap);
+  if(onMap){ if(!map) initMap(); setTimeout(()=>map.invalidateSize(),60); }
+}
+$("#tab-list").onclick=()=>showView("list");
+$("#tab-map").onclick=()=>showView("map");
+$("#resort").onclick=()=>renderList(true);
+
+function subscribe(){
+  if(!sb) return;
+  if(currentChannel){ sb.removeChannel(currentChannel); currentChannel=null; }
+  currentChannel = sb.channel("wwg-"+trip.slug)
+    .on("postgres_changes",{event:"*",schema:"public",table:TABLE},async()=>{
+      await loadVotes(); places.forEach(updateTally); updateCount();
+    }).subscribe();
+}
+
+async function selectTrip(slug){
+  for(const k in cardEls) delete cardEls[k];
+  if(map){ map.remove(); map=null; markers={}; }
+  await loadTripData(slug);
+  await loadVotes();
+  renderList(true);
+  showView("list");
+  subscribe();
+}
+
+(async function main(){
+  renderWho();
+  if(!voter) showGate("");
+  try{
+    await loadTrips();
+    const start=(location.hash||"").replace("#","");
+    await selectTrip(allTrips.find(t=>t.slug===start) ? start : allTrips[0].slug);
+  }catch(e){
+    $("#trip-sub").textContent="Couldn’t load places.";
+    $("#count").textContent=String(e);
+  }
+})();
+
+window.addEventListener("hashchange",()=>{
+  const s=(location.hash||"").replace("#","");
+  if(s && allTrips.find(t=>t.slug===s) && (!trip||trip.slug!==s)) selectTrip(s);
+});
+</script>
+</body>
+</html>
