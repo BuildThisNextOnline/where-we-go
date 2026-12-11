@@ -36,6 +36,30 @@
     font-size:12px;font-weight:600;cursor:pointer;color:var(--muted)}
   .count{font-size:12px;color:var(--muted);margin:2px 2px 10px}
   #map{height:62vh;min-height:360px;border-radius:14px;border:1px solid var(--line);display:none}
+  .dests{display:flex;gap:6px;margin-top:10px;overflow-x:auto;scrollbar-width:none}
+  .dests::-webkit-scrollbar{display:none}
+  .destchip{flex:0 0 auto;border:1px solid var(--line);background:var(--card);border-radius:999px;
+    padding:6px 14px;font-size:13px;font-weight:600;cursor:pointer;color:var(--muted);white-space:nowrap;
+    display:flex;align-items:center;gap:6px}
+  .destchip.on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
+  .cats{display:flex;gap:6px;overflow-x:auto;margin-top:8px;padding-bottom:2px;scrollbar-width:none}
+  .cats::-webkit-scrollbar{display:none}
+  .catchip{flex:0 0 auto;border:1px solid var(--line);background:var(--card);border-radius:999px;
+    padding:5px 11px;font-size:12px;font-weight:600;cursor:pointer;color:var(--ink);white-space:nowrap;
+    display:flex;align-items:center;gap:6px}
+  .catchip .cdot{width:8px;height:8px;border-radius:50%}
+  .catchip.off{opacity:.38}
+  .catchip.alltog{font-weight:700}
+  #track{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;
+    -webkit-overflow-scrolling:touch;padding:2px 2px 6px;scrollbar-width:none}
+  #track::-webkit-scrollbar{display:none}
+  #track .card{flex:0 0 88%;min-width:0;scroll-snap-align:center;margin:0}
+  #track .empty{flex:1;text-align:center;color:var(--muted);font-size:13px;padding:40px 10px}
+  .nav{display:flex;align-items:center;justify-content:center;gap:16px;margin:4px 0 0}
+  .navbtn{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--card);
+    font-size:20px;line-height:1;cursor:pointer;color:var(--ink)}
+  .navbtn:disabled{opacity:.3;cursor:default}
+  .pos{font-size:12px;color:var(--muted);min-width:70px;text-align:center}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 12px;overflow:hidden}
   .card.flash{animation:fl 1.4s ease}
   @keyframes fl{0%,100%{box-shadow:0 0 0 0 rgba(24,95,165,0)}30%{box-shadow:0 0 0 3px rgba(24,95,165,.35)}}
@@ -99,18 +123,27 @@
       </div>
       <div class="who" id="who"></div>
     </div>
+    <div class="dests" id="dests"></div>
     <div class="tabs">
       <button class="tab on" id="tab-list">List</button>
       <button class="tab" id="tab-map">Map</button>
       <span class="spacer"></span>
       <button class="mini" id="resort">↻ Most wanted</button>
     </div>
+    <div class="cats" id="cats"></div>
   </header>
 
   <div class="offline" id="offline">Can’t reach the vote server right now — you can still browse; votes won’t save until it’s back.</div>
   <p class="count" id="count"></p>
   <div id="map"></div>
-  <div id="list"></div>
+  <div id="list">
+    <div id="track"></div>
+    <div class="nav">
+      <button class="navbtn" id="prev" aria-label="Previous place">‹</button>
+      <span class="pos" id="pos"></span>
+      <button class="navbtn" id="next" aria-label="Next place">›</button>
+    </div>
+  </div>
 </div>
 
 <div class="ov" id="gate" style="display:none">
@@ -138,6 +171,7 @@ let allTrips=[], currentChannel=null;
 let votes={};           // place_id -> {want:Set,maybe:Set,skip:Set}
 const cardEls={};       // place.id -> card element
 let igLoaded=false;
+let activeCats=new Set(), slides=[], idx=0, scrollT=null;
 
 const $ = s=>document.querySelector(s);
 const esc = s=>{const d=document.createElement("div");d.textContent=s==null?"":s;return d.innerHTML;};
@@ -164,16 +198,19 @@ function renderWho(){
 
 async function loadTrips(){
   allTrips = await fetch("trips.json").then(r=>r.json());
-  const pick=$("#trip-pick");
-  pick.innerHTML = allTrips.map(t=>`<option value="${esc(t.slug)}">${esc(t.name)}</option>`).join("");
-  pick.style.display = allTrips.length>1 ? "inline-block" : "none";
-  pick.onchange=()=>{ location.hash=pick.value; };
+  $("#trip-pick").style.display="none";
+  const el=$("#dests");
+  el.innerHTML = allTrips.map(t=>`<button class="destchip" data-slug="${esc(t.slug)}"><span class="cdot" style="background:var(--accent)"></span>${esc(t.name)}</button>`).join("");
+  el.querySelectorAll("[data-slug]").forEach(b=> b.onclick=()=>{ location.hash=b.dataset.slug; });
+}
+function syncDests(){
+  $("#dests").querySelectorAll("[data-slug]").forEach(b=> b.classList.toggle("on", trip && b.dataset.slug===trip.slug));
 }
 async function loadTripData(slug){
   const meta = allTrips.find(t=>t.slug===slug) || allTrips[0];
   trip = await fetch(meta.file).then(r=>r.json());
   places = trip.places;
-  $("#trip-pick").value = trip.slug;
+  syncDests();
   $("#trip-sub").textContent = `${trip.name} · ${places.length} places from our saves`;
   document.title = `Where We Go · ${trip.name}`;
 }
@@ -253,24 +290,87 @@ function playReel(btn,url){
 async function vote(p,choice){
   if(!voter){ showGate(""); return; }
   if(!sb){ $("#offline").style.display="block"; return; }
-  const t=votes[pid(p)]; CHOICES.forEach(c=>t[c].delete(voter)); t[choice].add(voter); updateTally(p);
+  const t=votes[pid(p)];
+  const clearing = t[choice].has(voter);        // tapping your current pick again clears it
+  CHOICES.forEach(c=>t[c].delete(voter));
+  if(!clearing) t[choice].add(voter);
+  updateTally(p);
   try{
-    const {error}=await sb.from(TABLE).upsert(
+    let res;
+    if(clearing) res=await sb.from(TABLE).delete().match({place_id:pid(p),voter});
+    else res=await sb.from(TABLE).upsert(
       {place_id:pid(p),voter,choice,updated_at:new Date().toISOString()},
       {onConflict:"place_id,voter"});
-    if(error) throw error;
+    if(res.error) throw res.error;
     $("#offline").style.display="none";
-  }catch(e){ $("#offline").style.display="block"; }
+  }catch(e){ $("#offline").style.display="block"; await loadVotes(); places.forEach(updateTally); }
 }
 
-function renderList(sort){
-  const list=$("#list"); const arr=[...places];
-  if(sort) arr.sort((a,b)=> wantCount(b)-wantCount(a) || a.name.localeCompare(b.name));
-  list.innerHTML="";
-  arr.forEach(p=> list.appendChild(cardEls[p.id]||buildCard(p)));
-  arr.forEach(updateTally);
-  updateCount();
+function catColor(c){const p=places.find(x=>x.cat===c);return p?p.color:"#999";}
+function renderCats(){
+  const cats=[...new Set(places.map(p=>p.cat))].sort();
+  activeCats=new Set(cats);
+  const el=$("#cats");
+  el.innerHTML = `<button class="catchip alltog" id="cat-all">All</button>`+
+    cats.map(c=>`<button class="catchip" data-cat="${esc(c)}"><span class="cdot" style="background:${esc(catColor(c))}"></span>${esc(c)}</button>`).join("");
+  el.querySelectorAll("[data-cat]").forEach(b=> b.onclick=()=>{
+    const c=b.dataset.cat;
+    if(activeCats.has(c)) activeCats.delete(c); else activeCats.add(c);
+    syncCats(); renderCarousel(true); applyMapFilter();
+  });
+  $("#cat-all").onclick=()=>{
+    if(activeCats.size===cats.length) activeCats.clear(); else activeCats=new Set(cats);
+    syncCats(); renderCarousel(true); applyMapFilter();
+  };
+  syncCats();
 }
+function syncCats(){
+  const total=new Set(places.map(p=>p.cat)).size;
+  $("#cats").querySelectorAll("[data-cat]").forEach(b=> b.classList.toggle("off", !activeCats.has(b.dataset.cat)));
+  const all=$("#cat-all"); if(all) all.classList.toggle("off", activeCats.size!==total);
+}
+function applyMapFilter(){
+  if(!map) return;
+  places.forEach(p=>{ const m=markers[p.id]; if(!m) return;
+    if(activeCats.has(p.cat)){ if(!map.hasLayer(m)) m.addTo(map); }
+    else if(map.hasLayer(m)) map.removeLayer(m);
+  });
+}
+function renderCarousel(sort){
+  const track=$("#track");
+  let arr=places.filter(p=>activeCats.has(p.cat));
+  if(sort) arr.sort((a,b)=> wantCount(b)-wantCount(a) || a.name.localeCompare(b.name));
+  track.innerHTML="";
+  if(!arr.length){ track.innerHTML=`<div class="empty">No places in the chosen categories — tap a category above.</div>`; slides=[]; idx=0; updatePos(); updateCount(); return; }
+  arr.forEach(p=> track.appendChild(cardEls[p.id]||buildCard(p)));
+  arr.forEach(updateTally);
+  slides=[...track.querySelectorAll(".card")];
+  idx=0; track.scrollTo({left:0}); updatePos(); updateCount();
+}
+function goTo(i){
+  if(!slides.length) return;
+  idx=Math.max(0,Math.min(slides.length-1,i));
+  const track=$("#track"), s=slides[idx];
+  track.scrollTo({left: s.offsetLeft-(track.clientWidth-s.offsetWidth)/2, behavior:"smooth"});
+  updatePos();
+}
+function updatePos(){
+  $("#pos").textContent = slides.length ? `${idx+1} / ${slides.length}` : "0 / 0";
+  $("#prev").disabled = !slides.length || idx<=0;
+  $("#next").disabled = !slides.length || idx>=slides.length-1;
+}
+$("#prev").onclick=()=>goTo(idx-1);
+$("#next").onclick=()=>goTo(idx+1);
+$("#track").addEventListener("scroll",()=>{ clearTimeout(scrollT); scrollT=setTimeout(()=>{
+  if(!slides.length) return;
+  const track=$("#track"), c=track.scrollLeft+track.clientWidth/2; let best=0,bd=1e9;
+  slides.forEach((s,i)=>{const sc=s.offsetLeft+s.offsetWidth/2,d=Math.abs(sc-c);if(d<bd){bd=d;best=i;}});
+  idx=best; updatePos();
+},90); });
+window.addEventListener("keydown",e=>{
+  if($("#list").style.display==="none") return;
+  if(e.key==="ArrowLeft") goTo(idx-1); else if(e.key==="ArrowRight") goTo(idx+1);
+});
 function updateCount(){
   const mine=places.filter(p=>CHOICES.some(c=>votes[pid(p)][c].has(voter))).length;
   $("#count").textContent = voter ? `You’ve voted on ${mine} of ${places.length}.` : `${places.length} places.`;
@@ -291,9 +391,10 @@ function initMap(){
 }
 function jumpTo(p){
   showView("list");
-  const el=cardEls[p.id]; if(!el) return;
-  el.scrollIntoView({behavior:"smooth",block:"center"});
-  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+  if(!activeCats.has(p.cat)){ activeCats.add(p.cat); syncCats(); }
+  renderCarousel(true);
+  const i=slides.findIndex(el=>el.dataset.id==String(p.id));
+  if(i>=0){ goTo(i); const el=slides[i]; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 }
 function showView(v){
   const onMap=v==="map";
@@ -305,7 +406,7 @@ function showView(v){
 }
 $("#tab-list").onclick=()=>showView("list");
 $("#tab-map").onclick=()=>showView("map");
-$("#resort").onclick=()=>renderList(true);
+$("#resort").onclick=()=>renderCarousel(true);
 
 function subscribe(){
   if(!sb) return;
@@ -321,7 +422,8 @@ async function selectTrip(slug){
   if(map){ map.remove(); map=null; markers={}; }
   await loadTripData(slug);
   await loadVotes();
-  renderList(true);
+  renderCats();
+  renderCarousel(true);
   showView("list");
   subscribe();
 }
