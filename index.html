@@ -35,6 +35,12 @@
   .mini{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;
     font-size:12px;font-weight:600;cursor:pointer;color:var(--muted)}
   .count{font-size:12px;color:var(--muted);margin:2px 2px 10px}
+  .staybar{font-size:12px;color:var(--muted);margin:0 2px 10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .staybar a{cursor:pointer;text-decoration:underline;color:var(--accent)}
+  .staybar b{color:var(--ink)}
+  .staybar.setting{color:var(--accent);font-weight:600}
+  .stayd{font-size:12px;color:var(--accent);font-weight:600;margin:3px 0 0;display:none}
+  .stay-ic{font-size:21px;line-height:1;text-align:center;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
   #map{height:62vh;min-height:360px;border-radius:14px;border:1px solid var(--line);display:none}
   .dests{display:flex;gap:6px;margin-top:10px;overflow-x:auto;scrollbar-width:none}
   .dests::-webkit-scrollbar{display:none}
@@ -135,6 +141,7 @@
 
   <div class="offline" id="offline">Can’t reach the vote server right now — you can still browse; votes won’t save until it’s back.</div>
   <p class="count" id="count"></p>
+  <div class="staybar" id="staybar"></div>
   <div id="map"></div>
   <div id="list">
     <div id="track"></div>
@@ -162,6 +169,8 @@
 const SUPABASE_URL = "https://lrmjtlqbpojiqrptkklr.supabase.co";
 const SUPABASE_KEY = "sb_publishable_ISzhFe6iTag-HZbzfUgYAQ_EerEAr3v";
 const TABLE = "bangkok_votes";
+const STAY_TABLE = "stays";
+const STAY_ADMIN = "Kamal";   // only this voter can set / move / clear the stay
 const CHOICES = ["want","maybe","skip"];
 const LABEL = {want:"Want",maybe:"Maybe",skip:"Skip"};
 
@@ -172,6 +181,7 @@ let votes={};           // place_id -> {want:Set,maybe:Set,skip:Set}
 const cardEls={};       // place.id -> card element
 let igLoaded=false;
 let activeCats=new Set(), slides=[], idx=0, scrollT=null;
+let stay=null, dists={}, setStayMode=false, stayMarker=null;
 
 const $ = s=>document.querySelector(s);
 const esc = s=>{const d=document.createElement("div");d.textContent=s==null?"":s;return d.innerHTML;};
@@ -185,7 +195,7 @@ $("#gate-go").onclick=()=>{
   const v=$("#gate-input").value.trim();
   if(v.length<1){ $("#gate-err").textContent="Enter a name first"; return; }
   voter=v; localStorage.setItem("wwg_voter",v);
-  $("#gate").style.display="none"; renderWho();
+  $("#gate").style.display="none"; renderWho(); renderStayBar();
 };
 $("#gate-input").addEventListener("keydown",e=>{ if(e.key==="Enter")$("#gate-go").click(); });
 
@@ -253,7 +263,7 @@ function buildCard(p){
   el.innerHTML=`
     <div class="chd">
       <span class="dot" style="background:${esc(p.color)}"></span>
-      <div><p class="nm">${esc(p.name)}</p><p class="meta">${esc(p.city)} · ${esc(p.cat)}</p></div>
+      <div><p class="nm">${esc(p.name)}</p><p class="meta">${esc(p.city)} · ${esc(p.cat)}</p><p class="stayd"></p></div>
       <span class="rank"></span>
     </div>
     <div class="reel">
@@ -345,7 +355,7 @@ function renderCarousel(sort){
   arr.forEach(p=> track.appendChild(cardEls[p.id]||buildCard(p)));
   arr.forEach(updateTally);
   slides=[...track.querySelectorAll(".card")];
-  idx=0; track.scrollTo({left:0}); updatePos(); updateCount();
+  idx=0; track.scrollTo({left:0}); updatePos(); updateCount(); refreshStayLines();
 }
 function goTo(i){
   if(!slides.length) return;
@@ -376,6 +386,140 @@ function updateCount(){
   $("#count").textContent = voter ? `You’ve voted on ${mine} of ${places.length}.` : `${places.length} places.`;
 }
 
+// ---- stay location + distance from stay ----
+const STAY_ICON = L.divIcon({className:"stay-ic", html:"🏨", iconSize:[26,26], iconAnchor:[13,24], popupAnchor:[0,-22]});
+function haversine(la1,lo1,la2,lo2){
+  const R=6371, dLa=(la2-la1)*Math.PI/180, dLo=(lo2-lo1)*Math.PI/180;
+  const a=Math.sin(dLa/2)**2 + Math.cos(la1*Math.PI/180)*Math.cos(la2*Math.PI/180)*Math.sin(dLo/2)**2;
+  return 2*R*Math.asin(Math.sqrt(a));
+}
+function canEditStay(){ return voter===STAY_ADMIN; }
+function parseLatLng(s){
+  if(!s) return null; s=s.trim();
+  let m=s.match(/^(-?\d+(?:\.\d+)?)\s*,\s*\+?(-?\d+(?:\.\d+)?)$/);        // "lat, lng"
+  if(m) return {lat:+m[1],lng:+m[2]};
+  m=s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);                               // .../@lat,lng,17z
+  if(m) return {lat:+m[1],lng:+m[2]};
+  m=s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);                           // !3dLAT!4dLNG
+  if(m) return {lat:+m[1],lng:+m[2]};
+  m=s.match(/\/(?:search|place|dir)\/(-?\d+\.\d+),\+?\s*(-?\d+\.\d+)/);  // /search/lat,+lng
+  if(m) return {lat:+m[1],lng:+m[2]};
+  m=s.match(/[?&](?:q|query|ll|destination|daddr)=(-?\d+\.\d+),\+?\s*(-?\d+\.\d+)/);
+  if(m) return {lat:+m[1],lng:+m[2]};
+  return null;
+}
+function pasteStay(){
+  if(!canEditStay()) return;
+  const s=prompt("Paste a Google Maps link, or coordinates like 13.7366, 100.5920");
+  if(s==null) return;
+  const c=parseLatLng(s);
+  if(!c){ alert("Couldn’t read a location from that.\nShort maps.app.goo.gl links don’t carry coordinates — open the link, then paste the full google.com/maps URL, or paste coordinates like 13.7366, 100.5920."); return; }
+  const label=(prompt("Name this stay (optional) — e.g. our Airbnb", stay?stay.label:"")||"").trim();
+  saveStay(c.lat,c.lng,label);
+  showView("map");
+}
+function renderStayBar(){
+  const el=$("#staybar"); if(!el) return;
+  const admin=canEditStay();
+  if(setStayMode){
+    el.className="staybar setting";
+    el.innerHTML=`📍 Tap the map where you’re staying… · <a id="stay-cancel">cancel</a>`;
+    el.querySelector("#stay-cancel").onclick=exitSetStay; return;
+  }
+  el.className="staybar";
+  if(!stay){
+    if(admin){
+      el.innerHTML=`🏨 Set our stay — <a id="stay-map">tap the map</a> or <a id="stay-paste">paste a link</a>.`;
+      el.querySelector("#stay-map").onclick=enterSetStay;
+      el.querySelector("#stay-paste").onclick=pasteStay;
+    }else{
+      el.innerHTML=`🏨 No stay set yet.`;
+    }
+  }else{
+    const base=`🏨 Staying ${stay.label?`near <b>${esc(stay.label)}</b>`:"here"}`;
+    if(admin){
+      el.innerHTML=`${base} · <a id="stay-map">move</a> · <a id="stay-paste">paste link</a> · <a id="stay-clear">clear</a>`;
+      el.querySelector("#stay-map").onclick=enterSetStay;
+      el.querySelector("#stay-paste").onclick=pasteStay;
+      el.querySelector("#stay-clear").onclick=clearStay;
+    }else{
+      el.innerHTML=base;
+    }
+  }
+}
+function enterSetStay(){ if(!canEditStay()) return; setStayMode=true; showView("map"); renderStayBar(); }
+function exitSetStay(){ setStayMode=false; renderStayBar(); }
+function onMapClick(e){
+  if(!setStayMode || !canEditStay()) return;
+  const label=(prompt("Name your stay (optional) — e.g. hotel or neighbourhood", stay?stay.label:"")||"").trim();
+  setStayMode=false;
+  saveStay(e.latlng.lat, e.latlng.lng, label);
+}
+function drawStayMarker(){
+  if(!map) return;
+  if(stayMarker){ map.removeLayer(stayMarker); stayMarker=null; }
+  if(!stay) return;
+  stayMarker=L.marker([stay.lat,stay.lng],{icon:STAY_ICON,zIndexOffset:1000}).addTo(map)
+    .bindPopup(`<div class="pp"><b>🏨 Our stay</b>${stay.label?`<br>${esc(stay.label)}`:""}</div>`);
+}
+function refreshStayLines(){
+  places.forEach(p=>{
+    const el=cardEls[p.id]; if(!el) return;
+    const node=el.querySelector(".stayd"); if(!node) return;
+    if(!stay){ node.style.display="none"; node.textContent=""; return; }
+    const d=dists[p.id];
+    if(!d){ node.style.display="block"; node.textContent="🏨 measuring distance…"; return; }
+    const km=d.km<10?d.km.toFixed(1):Math.round(d.km);
+    node.style.display="block";
+    node.textContent=`🏨 ${km} km · ${Math.round(d.min)} min from stay${d.approx?" (direct)":""}`;
+  });
+}
+async function computeDists(){
+  dists={};
+  if(!stay || !places.length){ refreshStayLines(); return; }
+  refreshStayLines();
+  const key=`wwg_dist_${trip.slug}_${stay.lat.toFixed(5)}_${stay.lng.toFixed(5)}`;
+  const cached=localStorage.getItem(key);
+  if(cached){ try{ dists=JSON.parse(cached); refreshStayLines(); return; }catch(e){} }
+  const coords=[[stay.lng,stay.lat],...places.map(p=>[p.lng,p.lat])].map(c=>c.join(",")).join(";");
+  const url=`https://router.project-osrm.org/table/v1/driving/${coords}?sources=0&annotations=distance,duration`;
+  try{
+    const r=await fetch(url); if(!r.ok) throw 0;
+    const j=await r.json();
+    const D=j.distances&&j.distances[0], T=j.durations&&j.durations[0];
+    if(!D||!T) throw 0;
+    places.forEach((p,i)=>{ dists[p.id]={km:D[i+1]/1000, min:T[i+1]/60, approx:false}; });
+    try{ localStorage.setItem(key,JSON.stringify(dists)); }catch(e){}
+  }catch(e){
+    places.forEach(p=>{ const km=haversine(stay.lat,stay.lng,p.lat,p.lng); dists[p.id]={km, min:km/25*60, approx:true}; });
+  }
+  refreshStayLines();
+}
+async function loadStay(){
+  stay=null;
+  if(sb){
+    try{
+      const {data,error}=await sb.from(STAY_TABLE).select("lat,lng,label").eq("trip",trip.slug).maybeSingle();
+      if(!error && data) stay={lat:data.lat,lng:data.lng,label:data.label||""};
+    }catch(e){}
+  }
+  renderStayBar(); drawStayMarker();
+  await computeDists();
+}
+async function saveStay(lat,lng,label){
+  stay={lat,lng,label:label||""};
+  renderStayBar(); drawStayMarker();
+  await computeDists();
+  if(sb){ try{ await sb.from(STAY_TABLE).upsert({trip:trip.slug,lat,lng,label:label||"",updated_at:new Date().toISOString()},{onConflict:"trip"}); }
+          catch(e){ $("#offline").style.display="block"; } }
+}
+async function clearStay(){
+  stay=null; dists={};
+  renderStayBar(); refreshStayLines();
+  if(stayMarker&&map){ map.removeLayer(stayMarker); stayMarker=null; }
+  if(sb){ try{ await sb.from(STAY_TABLE).delete().eq("trip",trip.slug); }catch(e){} }
+}
+
 // map
 let map=null, markers={};
 function initMap(){
@@ -388,6 +532,8 @@ function initMap(){
     m.on("popupopen",ev=>{ ev.popup.getElement().querySelector("button").onclick=()=>jumpTo(p); });
     markers[p.id]=m;
   });
+  map.on("click",onMapClick);
+  drawStayMarker();
 }
 function jumpTo(p){
   showView("list");
@@ -414,17 +560,22 @@ function subscribe(){
   currentChannel = sb.channel("wwg-"+trip.slug)
     .on("postgres_changes",{event:"*",schema:"public",table:TABLE},async()=>{
       await loadVotes(); places.forEach(updateTally); updateCount();
+    })
+    .on("postgres_changes",{event:"*",schema:"public",table:STAY_TABLE,filter:`trip=eq.${trip.slug}`},async()=>{
+      await loadStay();
     }).subscribe();
 }
 
 async function selectTrip(slug){
   for(const k in cardEls) delete cardEls[k];
   if(map){ map.remove(); map=null; markers={}; }
+  stay=null; dists={}; stayMarker=null; setStayMode=false;
   await loadTripData(slug);
   await loadVotes();
   renderCats();
   renderCarousel(true);
   showView("list");
+  await loadStay();
   subscribe();
 }
 
