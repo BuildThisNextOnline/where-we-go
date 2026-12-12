@@ -843,8 +843,8 @@ function renderShop(){
             <span class="sh-perunit" data-pu="${it.id}">${puText(st,it)}</span>
           </div>
           <div class="sh-splits">
-            <div class="sh-splits-h">How many &amp; who it's for</div>
             ${st.splits.map((r,i)=>`<div class="sh-split">
+              <span class="sh-x">Qty</span>
               <input class="sh-q" data-id="${it.id}" data-row="${i}" type="number" inputmode="numeric" min="0" value="${r.qty!=null?r.qty:(i===0?it.qty:"")}" placeholder="${i===0?it.qty:0}" aria-label="quantity">
               <span class="sh-x">for</span>
               <input class="sh-who" data-id="${it.id}" data-row="${i}" value="${esc(r.who||"")}" placeholder="who?" maxlength="24" aria-label="for whom">
