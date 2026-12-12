@@ -146,6 +146,20 @@
   .sh-tips p{margin:0 0 8px;font-size:14px;color:#3a3732}
   .sh-tips p:last-child{margin:0}
   .sh-reset{display:block;width:100%;padding:10px;border:1px solid var(--line);background:#fff;border-radius:10px;color:var(--muted);font-size:13px;cursor:pointer}
+  .sh-stat em{display:block;font-size:10px;font-style:normal;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+  .sh-stat b{font-size:17px}
+  .sh-stat span{font-size:11px;color:var(--muted);text-transform:none;letter-spacing:0}
+  .sh-rate{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:4px 0 2px}
+  .sh-rate input{width:76px;padding:4px 6px;border:1px solid var(--line);border-radius:7px;font-size:13px}
+  .sh-curpick{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+  .sh-curpick button{border:0;background:#fff;padding:4px 9px;font-size:12px;cursor:pointer;color:var(--muted)}
+  .sh-curpick button.on{background:var(--ink);color:#fff}
+  #sh-rate-tag{font-size:11px;color:#8a4fb3;cursor:pointer;text-decoration:underline}
+  .sh-edit{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .sh-edit label{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px}
+  .sh-edit input{width:60px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;font-size:14px;background:#fff}
+  .sh-edit .sh-p{width:80px}
+  .sh-conv{font-size:12px;color:#2b7a4b;font-weight:600}
   .pp b{font-size:14px} .pp button{margin-top:6px;border:1px solid var(--line);background:#fff;
     border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer}
 </style>
@@ -634,8 +648,57 @@ $("#tab-shop").onclick=()=>showView("shop");
 $("#resort").onclick=()=>renderCarousel(true);
 
 // ---- Shop: personal checklist, only shown to STAY_ADMIN ----
-const SHOP_KEY="wwg_shop_v1";
-let shopState=JSON.parse(localStorage.getItem(SHOP_KEY)||"{}");
+const SHOP_KEY="wwg_shop_v2";
+const DEFRATE={INR:2.40,USD:0.0295};   // ฿1 → secondary currency; fallback if live fetch fails
+let shopData=loadShopData();
+function loadShopData(){
+  let d=null; try{ d=JSON.parse(localStorage.getItem(SHOP_KEY)||"null"); }catch(e){}
+  if(!d||!d.items||!d.rate) d={rate:{cur:"INR",INR:{val:DEFRATE.INR,manual:false},USD:{val:DEFRATE.USD,manual:false}},items:{}};
+  return d;
+}
+function saveShop(){ localStorage.setItem(SHOP_KEY,JSON.stringify(shopData)); }
+function itemState(id){ return shopData.items[id]||(shopData.items[id]={done:false,qty:null,paid:null}); }
+function estOf(id){ for(const g of SHOP)for(const it of g.items) if(it.id===id) return it; return null; }
+function curSym(){ return shopData.rate.cur==="INR"?"₹":"$"; }
+function rateVal(){ return shopData.rate[shopData.rate.cur].val; }
+function conv(baht){ const v=(+baht||0)*rateVal(); return shopData.rate.cur==="INR"?Math.round(v).toLocaleString():v.toFixed(2); }
+function setTxt(sel,txt){ const el=$(sel); if(el) el.textContent=txt; }
+function updateConvs(){
+  const sym=curSym();
+  $("#shop").querySelectorAll("[data-conv]").forEach(c=>{ const id=c.dataset.conv, st=itemState(id), it=estOf(id);
+    const eff=st.paid!=null?st.paid:it.total; c.textContent="≈ "+sym+conv(eff); });
+}
+async function fetchRates(){
+  try{
+    const r=await fetch("https://open.er-api.com/v6/latest/THB").then(x=>x.json());
+    if(r&&r.rates){
+      if(!shopData.rate.INR.manual&&r.rates.INR) shopData.rate.INR.val=+(+r.rates.INR).toFixed(4);
+      if(!shopData.rate.USD.manual&&r.rates.USD) shopData.rate.USD.val=+(+r.rates.USD).toFixed(4);
+      saveShop(); if($("#shop").style.display==="block") renderShop();
+    }
+  }catch(e){}
+}
+$("#shop").addEventListener("click",e=>{
+  const box=e.target.closest("[data-box]");
+  if(box){ const st=itemState(box.dataset.box); st.done=!st.done; saveShop();
+    const row=box.closest(".sh-item"); if(row) row.classList.toggle("done",st.done); shopStats(); return; }
+  const cur=e.target.closest(".sh-curpick button");
+  if(cur){ shopData.rate.cur=cur.dataset.cur; saveShop(); renderShop(); return; }
+  if(e.target.id==="sh-rate-tag"){ const r=shopData.rate[shopData.rate.cur]; r.manual=false; r.val=DEFRATE[shopData.rate.cur]; saveShop(); renderShop(); fetchRates(); return; }
+  if(e.target.id==="sh-reset") shopReset();
+});
+$("#shop").addEventListener("input",e=>{
+  const t=e.target;
+  if(t.classList.contains("sh-q")){ itemState(t.dataset.id).qty = t.value===""?null:+t.value; saveShop(); return; }
+  if(t.classList.contains("sh-p")){ const st=itemState(t.dataset.id); st.paid = t.value===""?null:+t.value;
+    const it=estOf(t.dataset.id), eff=st.paid!=null?st.paid:it.total;
+    const c=$("#shop").querySelector(`[data-conv="${t.dataset.id}"]`); if(c) c.textContent="≈ "+curSym()+conv(eff);
+    saveShop(); shopStats(); return; }
+  if(t.id==="sh-rate-val"){ const r=shopData.rate[shopData.rate.cur];
+    if(t.value!==""&&!isNaN(+t.value)){ r.val=+t.value; r.manual=true; setTxt("#sh-rate-tag","manual · tap to reset"); }
+    saveShop(); updateConvs(); shopStats(); return; }
+});
+fetchRates();
 const SHOP=[
  {k:"Watsons", note:"in every mall", color:"#0aa5a0", items:[
    {id:"w1",nm:"Watsons Glutathione Serum Lotion",meta:"330 ml · Luminous Smooth",qty:6,unit:167,total:1002,flag:"Watsons own brand — only here"},
@@ -655,23 +718,42 @@ const SHOP=[
  ]}
 ];
 function renderShop(){
+  const sym=curSym();
+  let est=0; for(const g of SHOP)for(const it of g.items) est+=it.total;
   let h=`<div class="sh-head"><h2>🛍️ Bangkok shopping list</h2>
-    <div class="sh-sub">10 items · tap to tick off · saves on this device</div>
+    <div class="sh-sub">tap ✓ to mark bought · enter the real qty &amp; price you paid · saves on this device</div>
     <div class="sh-bar">
-      <div class="sh-stat"><b id="sh-done">0/10</b><span>Items</span></div>
-      <div class="sh-stat"><b id="sh-spent">฿0</b><span>Ticked</span></div>
-      <div class="sh-stat"><b>฿4,234</b><span>Est. total</span></div>
-    </div></div>`;
+      <div class="sh-stat"><em>Got</em><b id="sh-done">0/10</b><span>items</span></div>
+      <div class="sh-stat"><em>Spent</em><b id="sh-spent">฿0</b><span id="sh-spent-c">≈ ${sym}0</span></div>
+      <div class="sh-stat"><em>Est.</em><b>฿${est.toLocaleString()}</b><span id="sh-est-c">≈ ${sym}0</span></div>
+    </div>
+    <div class="sh-rate">฿1 =
+      <input id="sh-rate-val" type="number" inputmode="decimal" step="0.0001" value="${rateVal()}">
+      <span class="sh-curpick"><button data-cur="INR">₹ INR</button><button data-cur="USD">$ USD</button></span>
+      <a id="sh-rate-tag"></a></div>
+  </div>`;
   for(const g of SHOP){
     h+=`<div class="sh-store"><div class="sh-shead"><span class="sh-dot" style="background:${g.color}"></span>${esc(g.k)} <small>· ${esc(g.note)}</small></div>`;
     for(const it of g.items){
-      const done=shopState[it.id]?"done":"";
-      const qty=it.qty>1?`<span class="sh-qty">×${it.qty}</span> `:"";
+      const st=itemState(it.id);
+      const qv=st.qty!=null?st.qty:it.qty;
+      const pv=st.paid!=null?st.paid:"";
+      const eff=st.paid!=null?st.paid:it.total;
+      const ql=it.qty>1?`<span class="sh-qty">est ×${it.qty}</span> `:"";
       const flag=it.ok?`<div class="sh-note ok">${esc(it.ok)}</div>`:(it.flag?`<div class="sh-note">⚠️ ${esc(it.flag)}</div>`:"");
-      h+=`<div class="sh-item ${done}" data-id="${it.id}" onclick="shopToggle('${it.id}')">
-        <div class="sh-box">✓</div>
-        <div class="sh-body"><div class="sh-nm">${esc(it.nm)}</div><div class="sh-meta">${qty}${esc(it.meta)}</div>${flag}</div>
-        <div class="sh-price">฿${it.total.toLocaleString()}<small>${it.qty>1?"฿"+it.unit+" ea":""}</small></div>
+      h+=`<div class="sh-item ${st.done?"done":""}" data-id="${it.id}">
+        <div class="sh-box" data-box="${it.id}">✓</div>
+        <div class="sh-body">
+          <div class="sh-nm">${esc(it.nm)}</div>
+          <div class="sh-meta">${ql}${esc(it.meta)}</div>
+          ${flag}
+          <div class="sh-edit">
+            <label>Qty <input class="sh-q" data-id="${it.id}" type="number" inputmode="numeric" min="0" value="${qv}"></label>
+            <label>Paid ฿ <input class="sh-p" data-id="${it.id}" type="number" inputmode="decimal" min="0" value="${pv}" placeholder="${it.total}"></label>
+            <span class="sh-conv" data-conv="${it.id}">≈ ${sym}${conv(eff)}</span>
+          </div>
+        </div>
+        <div class="sh-price">฿${it.total.toLocaleString()}<small>est${it.qty>1?" · ฿"+it.unit+" ea":""}</small></div>
       </div>`;
     }
     h+=`</div>`;
@@ -680,22 +762,22 @@ function renderShop(){
     <p>• <b>Watsons</b> is in every mall; <b>7-Eleven</b> on every corner; <b>Pratunam market</b> is the main shopping stop (a bit of a trek from your stay — pair it with a map day).</p>
     <p>• <b>Check Watsons offers</b> — if something's discounted, grab extra (especially the gel-mask pouches).</p>
     <p>• Items 1 &amp; 5 are <b>Watsons' own brand</b> — only at Watsons.</p></div>
-    <button class="sh-reset" onclick="shopReset()">Reset all ticks</button>`;
+    <button class="sh-reset" id="sh-reset">Reset all</button>`;
   $("#shop").innerHTML=h;
-  shopStats();
-}
-function shopToggle(id){
-  shopState[id]=!shopState[id]; localStorage.setItem(SHOP_KEY,JSON.stringify(shopState));
-  const row=$("#shop").querySelector(`.sh-item[data-id="${id}"]`); if(row) row.classList.toggle("done",!!shopState[id]);
+  $("#shop").querySelectorAll(".sh-curpick button").forEach(b=> b.classList.toggle("on",b.dataset.cur===shopData.rate.cur));
+  setTxt("#sh-rate-tag", shopData.rate[shopData.rate.cur].manual?"manual · tap to reset":"auto");
   shopStats();
 }
 function shopStats(){
-  let n=0,spent=0,all=0;
-  for(const g of SHOP)for(const it of g.items){all++; if(shopState[it.id]){n++;spent+=it.total;}}
-  const d=$("#sh-done"), s=$("#sh-spent");
-  if(d) d.textContent=n+"/"+all; if(s) s.textContent="฿"+spent.toLocaleString();
+  let n=0,spent=0,all=0,est=0;
+  for(const g of SHOP)for(const it of g.items){ all++; const st=itemState(it.id); est+=it.total; if(st.done)n++; if(st.paid!=null)spent+=(+st.paid||0); }
+  const sym=curSym();
+  setTxt("#sh-done",n+"/"+all);
+  setTxt("#sh-spent","฿"+spent.toLocaleString());
+  setTxt("#sh-spent-c","≈ "+sym+conv(spent));
+  setTxt("#sh-est-c","≈ "+sym+conv(est));
 }
-function shopReset(){ shopState={}; localStorage.removeItem(SHOP_KEY); renderShop(); }
+function shopReset(){ shopData.items={}; saveShop(); renderShop(); }
 
 function subscribe(){
   if(!sb) return;
