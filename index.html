@@ -114,6 +114,9 @@
   .offline{background:#fbf1dd;color:#8a5e10;border:1px solid #efd9a7;border-radius:10px;
     padding:8px 12px;font-size:12px;margin:0 0 10px;display:none}
   .leaflet-popup-content{font-size:13px}
+  .leaflet-tooltip.cnt{background:#0f9d58;color:#fff;border:0;border-radius:999px;padding:0 5px;
+    font-size:11px;font-weight:700;box-shadow:none;min-width:12px;text-align:center}
+  .leaflet-tooltip.cnt:before{display:none}
   .pp b{font-size:14px} .pp button{margin-top:6px;border:1px solid var(--line);background:#fff;
     border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer}
 </style>
@@ -195,7 +198,7 @@ $("#gate-go").onclick=()=>{
   const v=$("#gate-input").value.trim();
   if(v.length<1){ $("#gate-err").textContent="Enter a name first"; return; }
   voter=v; localStorage.setItem("wwg_voter",v);
-  $("#gate").style.display="none"; renderWho(); renderStayBar();
+  $("#gate").style.display="none"; renderWho(); renderStayBar(); updateMarkers();
 };
 $("#gate-input").addEventListener("keydown",e=>{ if(e.key==="Enter")$("#gate-go").click(); });
 
@@ -305,6 +308,7 @@ async function vote(p,choice){
   CHOICES.forEach(c=>t[c].delete(voter));
   if(!clearing) t[choice].add(voter);
   updateTally(p);
+  updateMarkers();
   try{
     let res;
     if(clearing) res=await sb.from(TABLE).delete().match({place_id:pid(p),voter});
@@ -313,7 +317,7 @@ async function vote(p,choice){
       {onConflict:"place_id,voter"});
     if(res.error) throw res.error;
     $("#offline").style.display="none";
-  }catch(e){ $("#offline").style.display="block"; await loadVotes(); places.forEach(updateTally); }
+  }catch(e){ $("#offline").style.display="block"; await loadVotes(); places.forEach(updateTally); updateMarkers(); }
 }
 
 function catColor(c){const p=places.find(x=>x.cat===c);return p?p.color:"#999";}
@@ -550,6 +554,23 @@ function initMap(){
   });
   map.on("click",onMapClick);
   drawStayMarker();
+  updateMarkers();
+}
+function updateMarkers(){
+  if(!map) return;
+  places.forEach(p=>{
+    const m=markers[p.id]; if(!m) return;
+    const t=votes[pid(p)];
+    const mine=CHOICES.find(c=>t[c].has(voter));
+    const style={radius:8,weight:2,color:"#fff",fillColor:p.color,fillOpacity:1,opacity:1};
+    if(mine==="want"){ style.color="#0f9d58"; style.weight=4; }
+    else if(mine==="maybe"){ style.color="#b9801a"; style.weight=4; }
+    else if(mine==="skip"){ style.fillOpacity=0.2; style.opacity=0.3; }
+    m.setStyle(style);
+    const n=t.want.size;
+    m.unbindTooltip();
+    if(n>0) m.bindTooltip(String(n),{permanent:true,direction:"top",offset:[0,-4],className:"cnt"});
+  });
 }
 function jumpTo(p){
   showView("list");
@@ -575,7 +596,7 @@ function subscribe(){
   if(currentChannel){ sb.removeChannel(currentChannel); currentChannel=null; }
   currentChannel = sb.channel("wwg-"+trip.slug)
     .on("postgres_changes",{event:"*",schema:"public",table:TABLE},async()=>{
-      await loadVotes(); places.forEach(updateTally); updateCount();
+      await loadVotes(); places.forEach(updateTally); updateCount(); updateMarkers();
     })
     .on("postgres_changes",{event:"*",schema:"public",table:STAY_TABLE,filter:`trip=eq.${trip.slug}`},async()=>{
       await loadStay();
