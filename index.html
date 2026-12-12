@@ -185,7 +185,10 @@
   .sh-edit .sh-who{width:86px}
   .sh-edit .sh-wt{width:56px}
   .sh-lbl{font-weight:600;color:var(--ink)!important}
-  .sh-perunit{font-size:12px;color:#2c7a4b;font-weight:600}
+  .sh-perunit{font-size:12px;font-weight:600;color:#8a8a8a}
+  .sh-perunit.ok{color:#2c7a4b}
+  .sh-perunit.over{color:#c0392b}
+  .sh-est-hint{font-size:12px;color:#aaa;white-space:nowrap}
   .sh-splits{margin-top:8px;padding-left:2px}
   .sh-splits-h{font-size:11px;letter-spacing:.03em;text-transform:uppercase;color:#b2b2b2;margin:0 0 3px}
   .sh-split{display:flex;align-items:center;gap:6px;margin-top:4px}
@@ -667,6 +670,7 @@ function jumpTo(p){
   if(i>=0){ goTo(i); const el=slides[i]; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 }
 function showView(v){
+  try{ localStorage.setItem("wwg_view",v); }catch(e){}
   const onMap=v==="map", onShop=v==="shop";
   $("#map").style.display=onMap?"block":"none";
   $("#list").style.display=(onMap||onShop)?"none":"block";
@@ -712,9 +716,10 @@ function effWt(it,st){ return st.wt!=null?st.wt:(it.wt||0); }
 function lineWt(it,st){ return itemQty(it,st)*effWt(it,st); }
 function fmtKg(g){ return (g/1000).toFixed(2)+" kg"; }
 function puText(st,it){ const q=itemQty(it,st); return (st.paid!=null&&q>0)?"= ฿"+Math.round(st.paid/q).toLocaleString()+" each":""; }
+function puClass(st,it){ const q=itemQty(it,st); return "sh-perunit"+(st.paid!=null&&q>0&&it.unit?(Math.round(st.paid/q)>it.unit?" over":" ok"):""); }
 function refreshItem(id){ const it=estOf(id),st=itemState(id),qty=itemQty(it,st),s=$("#shop");
   const c=s.querySelector(`[data-conv="${id}"]`); if(c) c.textContent=convText(st,it);
-  const pu=s.querySelector(`[data-pu="${id}"]`); if(pu) pu.textContent=puText(st,it);
+  const pu=s.querySelector(`[data-pu="${id}"]`); if(pu){ pu.textContent=puText(st,it); pu.className=puClass(st,it); }
   const w=s.querySelector(`[data-wt="${id}"]`); if(w) w.textContent=fmtKg(lineWt(it,st));
   const tt=s.querySelector(`.sh-split-tot[data-id="${id}"]`); if(tt) tt.textContent="total: "+qty+" unit"+(qty===1?"":"s"); }
 function defName(){ return "Unassigned"; }
@@ -838,9 +843,10 @@ function renderShop(){
           ${flag}
           <div class="sh-edit">
             <label class="sh-lbl">Total paid <input class="sh-p" data-id="${it.id}" type="number" inputmode="decimal" min="0" value="${pv}" placeholder="${it.total}">฿</label>
+            ${it.unit?`<span class="sh-est-hint">est ฿${it.unit}/ea</span>`:""}
             <span class="sh-method"><button data-id="${it.id}" data-m="cash" class="${st.method==="card"?"":"on"}">Cash</button><button data-id="${it.id}" data-m="card" class="${st.method==="card"?"on":""}">Card</button></span>
             <span class="sh-conv" data-conv="${it.id}">${convText(st,it)}</span>
-            <span class="sh-perunit" data-pu="${it.id}">${puText(st,it)}</span>
+            <span class="${puClass(st,it)}" data-pu="${it.id}">${puText(st,it)}</span>
           </div>
           <div class="sh-splits">
             ${st.splits.map((r,i)=>`<div class="sh-split">
@@ -913,7 +919,7 @@ async function selectTrip(slug){
   await loadVotes();
   renderCats();
   renderCarousel(true);
-  showView("list");
+  showView(localStorage.getItem("wwg_view")||"list");
   await loadStay();
   subscribe();
 }
