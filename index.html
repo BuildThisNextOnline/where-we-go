@@ -120,8 +120,8 @@
   #shop{display:none;padding:2px 0 24px}
   .sh-head h2{margin:0 0 2px;font-size:18px}
   .sh-sub{color:var(--muted);font-size:13px;margin:0 0 10px}
-  .sh-bar{display:flex;gap:8px;margin:0 0 16px}
-  .sh-stat{flex:1;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;text-align:center}
+  .sh-bar{display:flex;gap:8px;margin:0 0 16px;flex-wrap:wrap}
+  .sh-stat{flex:1 1 66px;min-width:66px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;text-align:center}
   .sh-stat b{display:block;font-size:19px;line-height:1.1}
   .sh-stat span{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
   .sh-store{margin:0 0 18px}
@@ -183,6 +183,7 @@
   .sh-method button{border:0;background:#fff;padding:5px 9px;font-size:12px;cursor:pointer;color:var(--muted)}
   .sh-method button.on{background:var(--ink);color:#fff}
   .sh-edit .sh-who{width:86px}
+  .sh-edit .sh-wt{width:56px}
   .pp b{font-size:14px} .pp button{margin-top:6px;border:1px solid var(--line);background:#fff;
     border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer}
 </style>
@@ -685,9 +686,13 @@ function loadShopData(){
   return d;
 }
 function saveShop(){ localStorage.setItem(SHOP_KEY,JSON.stringify(shopData)); }
-function itemState(id){ let s=shopData.items[id]; if(!s) s=shopData.items[id]={done:false,qty:null,paid:null,who:null,method:"cash"};
-  if(s.who===undefined) s.who=null; if(!s.method) s.method="cash"; return s; }
+function itemState(id){ let s=shopData.items[id]; if(!s) s=shopData.items[id]={done:false,qty:null,paid:null,who:null,method:"cash",wt:null};
+  if(s.who===undefined) s.who=null; if(!s.method) s.method="cash"; if(s.wt===undefined) s.wt=null; return s; }
 function estOf(id){ for(const g of SHOP)for(const it of g.items) if(it.id===id) return it; return null; }
+function effQty(it,st){ return st.qty!=null?st.qty:it.qty; }
+function effWt(it,st){ return st.wt!=null?st.wt:(it.wt||0); }
+function lineWt(it,st){ return effQty(it,st)*effWt(it,st); }
+function fmtKg(g){ return (g/1000).toFixed(2)+" kg"; }
 function defName(){ return (shopData.forName&&shopData.forName.trim())||"Noney"; }
 function curSym(){ return shopData.cur==="INR"?"₹":"$"; }
 function dp(){ return shopData.cur==="INR"?3:4; }
@@ -729,7 +734,8 @@ $("#shop").addEventListener("click",e=>{
 });
 $("#shop").addEventListener("input",e=>{
   const t=e.target;
-  if(t.classList.contains("sh-q")){ itemState(t.dataset.id).qty=t.value===""?null:+t.value; saveShop(); return; }
+  if(t.classList.contains("sh-q")){ itemState(t.dataset.id).qty=t.value===""?null:+t.value; saveShop(); shopStats(); updateOwes(); return; }
+  if(t.classList.contains("sh-wt")){ itemState(t.dataset.id).wt=t.value===""?null:+t.value; saveShop(); shopStats(); updateOwes(); return; }
   if(t.classList.contains("sh-who")){ itemState(t.dataset.id).who=t.value||null; saveShop(); updateOwes(); return; }
   if(t.classList.contains("sh-p")){ const st=itemState(t.dataset.id); st.paid=t.value===""?null:+t.value;
     const c=$("#shop").querySelector(`[data-conv="${t.dataset.id}"]`); if(c) c.textContent=convText(st,estOf(t.dataset.id));
@@ -740,20 +746,20 @@ $("#shop").addEventListener("input",e=>{
 fetchRates();
 const SHOP=[
  {k:"Watsons", note:"in every mall", color:"#0aa5a0", items:[
-   {id:"w1",nm:"Watsons Glutathione Serum Lotion",meta:"330 ml · Luminous Smooth",qty:6,unit:167,total:1002,flag:"Watsons own brand — only here"},
-   {id:"w2",nm:"Y.O.U Barrier Shield Calming Cream",meta:"jar · ceramide",qty:2,unit:289,total:578},
-   {id:"w3",nm:"Pantene Miracles Collagen Repair Mask",meta:"170 ml · hair mask",qty:3,unit:95,total:285,flag:"฿89–98 each"},
-   {id:"w4",nm:"Senka Perfect Whip Collagen-in",meta:"face foam",qty:1,unit:159,total:159},
-   {id:"w5",nm:"Watsons Dream Bright Good Night Gel Mask",meta:"25 ml pouch",qty:20,unit:27,total:540,flag:"buy more if discounted"}
+   {id:"w1",nm:"Watsons Glutathione Serum Lotion",meta:"330 ml · Luminous Smooth",qty:6,unit:167,total:1002,wt:370,flag:"Watsons own brand — only here"},
+   {id:"w2",nm:"Y.O.U Barrier Shield Calming Cream",meta:"jar · ceramide",qty:2,unit:289,total:578,wt:120},
+   {id:"w3",nm:"Pantene Miracles Collagen Repair Mask",meta:"170 ml · hair mask",qty:3,unit:95,total:285,wt:230,flag:"฿89–98 each"},
+   {id:"w4",nm:"Senka Perfect Whip Collagen-in",meta:"face foam",qty:1,unit:159,total:159,wt:130},
+   {id:"w5",nm:"Watsons Dream Bright Good Night Gel Mask",meta:"25 ml pouch",qty:20,unit:27,total:540,wt:28,flag:"buy more if discounted"}
  ]},
  {k:"7-Eleven", note:"every corner", color:"#e2711d", items:[
-   {id:"s1",nm:"Vaseline Gluta-Hya Dewy Radiance Lotion",meta:"big tube",qty:5,unit:169,total:845},
-   {id:"s2",nm:"Fresh Doze Collagen 2000mg + Gluta + Vit C",meta:"box of 6 · Grape Kyoho",qty:1,unit:95,total:95,ok:"✓ ฿95 — also at Watsons"}
+   {id:"s1",nm:"Vaseline Gluta-Hya Dewy Radiance Lotion",meta:"big tube",qty:5,unit:169,total:845,wt:340},
+   {id:"s2",nm:"Fresh Doze Collagen 2000mg + Gluta + Vit C",meta:"box of 6 · Grape Kyoho",qty:1,unit:95,total:95,wt:35,ok:"✓ ฿95 — also at Watsons"}
  ]},
  {k:"Pratunam Market", note:"best prices — buy extra if cheap", color:"#8a4fb3", items:[
-   {id:"p1",nm:"Sampao Thong Green Herbal Balm",meta:"200 ml jar",qty:6,unit:70,total:420,flag:"confirm ฿70/jar"},
-   {id:"p2",nm:"Grace Mangosteen +C&E Deodorant Stick",meta:"big · alum/crystal",qty:3,unit:70,total:210,flag:"big size likely here, not 7-11"},
-   {id:"p3",nm:"Poy-Sian Nasal Inhaler",meta:"pack of 6",qty:1,unit:100,total:100,ok:"฿100 for the pack"}
+   {id:"p1",nm:"Sampao Thong Green Herbal Balm",meta:"200 ml jar",qty:6,unit:70,total:420,wt:300,flag:"confirm ฿70/jar"},
+   {id:"p2",nm:"Grace Mangosteen +C&E Deodorant Stick",meta:"big · alum/crystal",qty:3,unit:70,total:210,wt:120,flag:"big size likely here, not 7-11"},
+   {id:"p3",nm:"Poy-Sian Nasal Inhaler",meta:"pack of 6",qty:1,unit:100,total:100,wt:35,ok:"฿100 for the pack"}
  ]}
 ];
 function ratePanelHTML(){
@@ -786,6 +792,7 @@ function renderShop(){
       <div class="sh-stat"><em>Got</em><b id="sh-done">0/10</b><span>items</span></div>
       <div class="sh-stat"><em>Spent</em><b id="sh-spent">฿0</b><span id="sh-spent-c">≈ ${sym}0</span></div>
       <div class="sh-stat"><em>Est.</em><b>฿${est.toLocaleString()}</b><span id="sh-est-c">≈ ${sym}0</span></div>
+      <div class="sh-stat"><em>🧳 Weight</em><b id="sh-weight">0 kg</b><span>planned</span></div>
     </div>
     <div class="sh-owes" id="sh-owes"></div>
     ${ratePanelHTML()}
@@ -807,6 +814,7 @@ function renderShop(){
           <div class="sh-edit">
             <label>Qty <input class="sh-q" data-id="${it.id}" type="number" inputmode="numeric" min="0" value="${qv}"></label>
             <label>Paid ฿ <input class="sh-p" data-id="${it.id}" type="number" inputmode="decimal" min="0" value="${pv}" placeholder="${it.total}"></label>
+            <label>Wt g <input class="sh-wt" data-id="${it.id}" type="number" inputmode="numeric" min="0" value="${st.wt!=null?st.wt:it.wt}"></label>
             <label>For <input class="sh-who" data-id="${it.id}" value="${esc(st.who||"")}" placeholder="${esc(defName())}" maxlength="24"></label>
             <span class="sh-method"><button data-id="${it.id}" data-m="cash" class="${st.method==="card"?"":"on"}">Cash</button><button data-id="${it.id}" data-m="card" class="${st.method==="card"?"on":""}">Card</button></span>
             <span class="sh-conv" data-conv="${it.id}">${convText(st,it)}</span>
@@ -828,23 +836,24 @@ function renderShop(){
   shopStats(); updateOwes();
 }
 function shopStats(){
-  let n=0,spentB=0,spentH=0,all=0,estB=0;
-  for(const g of SHOP)for(const it of g.items){ all++; const st=itemState(it.id); estB+=it.total; if(st.done)n++; if(st.paid!=null){ spentB+=(+st.paid||0); spentH+=costHome(st); } }
+  let n=0,spentB=0,spentH=0,all=0,estB=0,totWt=0;
+  for(const g of SHOP)for(const it of g.items){ all++; const st=itemState(it.id); estB+=it.total; totWt+=lineWt(it,st); if(st.done)n++; if(st.paid!=null){ spentB+=(+st.paid||0); spentH+=costHome(st); } }
   const sym=curSym();
   setTxt("#sh-done",n+"/"+all);
   setTxt("#sh-spent","฿"+spentB.toLocaleString());
   setTxt("#sh-spent-c","≈ "+sym+fmtHome(spentH));
   setTxt("#sh-est-c","≈ "+sym+fmtHome(estB*cashRate()));
+  setTxt("#sh-weight",fmtKg(totWt));
 }
 function updateOwes(){
   const el=$("#sh-owes"); if(!el) return;
   const map={};
   for(const g of SHOP)for(const it of g.items){ const st=itemState(it.id); if(st.paid==null) continue; const w=whoOf(st);
-    if(!map[w]) map[w]={baht:0,home:0}; map[w].baht+=(+st.paid||0); map[w].home+=costHome(st); }
+    if(!map[w]) map[w]={baht:0,home:0,wt:0}; map[w].baht+=(+st.paid||0); map[w].home+=costHome(st); map[w].wt+=lineWt(it,st); }
   const names=Object.keys(map), sym=curSym();
   if(!names.length){ el.innerHTML=`<div class="sh-owes-empty">Enter prices below to see who owes what.</div>`; return; }
   names.sort((a,b)=>map[b].home-map[a].home);
-  el.innerHTML=`<div class="sh-owes-h">Who owes you</div>`+names.map(nm=>`<div class="sh-owe"><span class="sh-owe-n">${esc(nm)}</span><span class="sh-owe-v">${sym}${fmtHome(map[nm].home)} <small>฿${map[nm].baht.toLocaleString()}</small></span></div>`).join("");
+  el.innerHTML=`<div class="sh-owes-h">Who owes you</div>`+names.map(nm=>`<div class="sh-owe"><span class="sh-owe-n">${esc(nm)}</span><span class="sh-owe-v">${sym}${fmtHome(map[nm].home)} <small>฿${map[nm].baht.toLocaleString()} · ${fmtKg(map[nm].wt)}</small></span></div>`).join("");
 }
 function shopReset(){ shopData.items={}; saveShop(); renderShop(); }
 
