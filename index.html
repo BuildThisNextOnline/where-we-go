@@ -112,6 +112,7 @@
   .ap-l{display:block;font-size:12px;color:var(--muted);text-align:left;margin:0 0 2px}
   .modal button.ghost{background:#efece4;color:#55534c;margin-top:8px}
   .noreel{height:120px;display:flex;align-items:center;justify-content:center;color:#b4b2a9;font-size:13px;font-weight:600}
+  .cardrm{border:none;background:transparent;color:#c0392b;font-size:15px;cursor:pointer;padding:0 2px;line-height:1;align-self:flex-start}
   .sh-additem{display:block;width:100%;margin:4px 0 10px;padding:12px;border:1px dashed var(--line);background:transparent;color:#2c5d8a;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer}
   .sh-item-del{margin-top:8px;border:none;background:transparent;color:#c0392b;font-size:12px;cursor:pointer;padding:0}
   .modal button{width:100%;padding:12px;border:0;border-radius:10px;background:var(--ink);color:#fff;
@@ -394,6 +395,7 @@ function buildCard(p){
       <span class="dot" style="background:${esc(p.color)}"></span>
       <div><p class="nm">${esc(p.name)}</p><p class="meta">${esc(p.city)} · ${esc(p.cat)}</p><p class="stayd"></p></div>
       <span class="rank"></span>
+      ${canRemove(p)?`<button class="cardrm" title="Remove this place">✕</button>`:""}
     </div>
     <div class="reel">
       ${reels.length?`<button class="reelbtn"><span class="ic">▶</span> Watch reel</button>`:`<div class="noreel">No reel yet</div>`}
@@ -407,6 +409,7 @@ function buildCard(p){
     </div>
     <a class="dir" href="${dir}" target="_blank" rel="noopener">Directions ›</a>`;
   const rb=el.querySelector(".reelbtn"); if(rb) rb.onclick=e=>playReel(e.currentTarget,reels[0]);
+  const rm=el.querySelector(".cardrm"); if(rm) rm.onclick=()=>removePlace(p);
   CHOICES.forEach(c=> el.querySelector(`.vb[data-c=${c}]`).onclick=()=>vote(p,c));
   cardEls[p.id]=el; return el;
 }
@@ -535,10 +538,10 @@ async function geocode(q){
     const d=await r.json(); if(d&&d[0]) return {lat:+d[0].lat,lng:+d[0].lon}; }catch(e){}
   return null;
 }
-function placeFromRow(row){ return {id:row.id,name:row.name,cat:row.cat,color:CAT_COLOR[row.cat]||"#999",city:row.city||"",lat:+row.lat,lng:+row.lng,reels:row.reel?[row.reel]:[],userAdded:true}; }
+function placeFromRow(row){ return {id:row.id,name:row.name,cat:row.cat,color:CAT_COLOR[row.cat]||"#999",city:row.city||"",lat:+row.lat,lng:+row.lng,reels:row.reel?[row.reel]:[],userAdded:true,addedBy:row.added_by||""}; }
 async function loadUserPlaces(){
   if(!sb) return;
-  try{ const {data,error}=await sb.from("wwg_places").select("id,name,cat,lat,lng,reel,city").eq("trip",trip.slug);
+  try{ const {data,error}=await sb.from("wwg_places").select("id,name,cat,lat,lng,reel,city,added_by").eq("trip",trip.slug);
     if(error) throw error;
     (data||[]).forEach(row=>{ if(!places.some(x=>String(x.id)===String(row.id))) places.push(placeFromRow(row)); });
   }catch(e){}
@@ -555,6 +558,22 @@ function addPlaceLocal(row){
   activeCats.add(p.cat); renderCats();
   if(map) addMarker(p);
   renderCarousel(true);
+}
+function canRemove(p){ return !!(p&&p.userAdded&&(voter===STAY_ADMIN||(p.addedBy&&p.addedBy===voter))); }
+async function removePlace(p){
+  if(!confirm(`Remove “${p.name}” for everyone?`)) return;
+  if(sb){ try{ const res=await sb.from("wwg_places").delete().eq("id",p.id); if(res.error) throw res.error; }
+    catch(e){ alert("Couldn’t remove it — you may not have permission."); return; } }
+  if(map&&markers[p.id]){ map.removeLayer(markers[p.id]); delete markers[p.id]; }
+  delete votes[pid(p)]; delete cardEls[p.id];
+  const i=places.findIndex(x=>String(x.id)===String(p.id)); if(i>=0) places.splice(i,1);
+  renderCats(); renderCarousel(true); updateCount();
+}
+async function refreshUserPlaces(){
+  for(let i=places.length-1;i>=0;i--){ const p=places[i]; if(!p.userAdded) continue;
+    if(map&&markers[p.id]){ map.removeLayer(markers[p.id]); delete markers[p.id]; }
+    delete votes[pid(p)]; delete cardEls[p.id]; places.splice(i,1); }
+  await loadUserPlaces();
 }
 let apCatTouched=false;
 function openAddPlace(){
@@ -1042,7 +1061,7 @@ function subscribe(){
       await loadStay();
     })
     .on("postgres_changes",{event:"*",schema:"public",table:"wwg_places",filter:`trip=eq.${trip.slug}`},async()=>{
-      await loadUserPlaces(); await loadVotes();
+      await refreshUserPlaces(); await loadVotes();
       renderCats(); if(map) places.forEach(p=>{ if(!markers[p.id]) addMarker(p); });
       places.forEach(updateTally); renderCarousel(true); updateMarkers(); updateCount();
     }).subscribe();
