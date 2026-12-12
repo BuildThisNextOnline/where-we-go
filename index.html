@@ -112,6 +112,8 @@
   .ap-l{display:block;font-size:12px;color:var(--muted);text-align:left;margin:0 0 2px}
   .modal button.ghost{background:#efece4;color:#55534c;margin-top:8px}
   .noreel{height:120px;display:flex;align-items:center;justify-content:center;color:#b4b2a9;font-size:13px;font-weight:600}
+  .sh-additem{display:block;width:100%;margin:4px 0 10px;padding:12px;border:1px dashed var(--line);background:transparent;color:#2c5d8a;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer}
+  .sh-item-del{margin-top:8px;border:none;background:transparent;color:#c0392b;font-size:12px;cursor:pointer;padding:0}
   .modal button{width:100%;padding:12px;border:0;border-radius:10px;background:var(--ink);color:#fff;
     font-size:15px;font-weight:600;cursor:pointer}
   .modal .err{color:#c0392b;font-size:13px;min-height:16px;margin:-6px 0 8px}
@@ -270,6 +272,20 @@
     <input id="ap-reel" placeholder="Instagram reel link (optional)" maxlength="200" autocomplete="off">
     <button id="ap-go">Add place</button>
     <button id="ap-cancel" class="ghost">Cancel</button>
+  </div>
+</div>
+
+<div class="ov" id="additem" style="display:none">
+  <div class="modal">
+    <h2>Add your own item</h2>
+    <p>Add something to your shopping list — saved on this device only.</p>
+    <div class="err" id="ai-err"></div>
+    <input id="ai-name" placeholder="What to buy (e.g. Vitamin C serum)" maxlength="60" autocomplete="off">
+    <input id="ai-qty" type="number" inputmode="numeric" min="1" placeholder="How many (units)" autocomplete="off">
+    <input id="ai-unit" type="number" inputmode="decimal" min="0" placeholder="Est. price per unit (฿)" autocomplete="off">
+    <input id="ai-store" placeholder="Where to find it (e.g. 7-Eleven, or a shop)" maxlength="40" autocomplete="off">
+    <button id="ai-go">Add to list</button>
+    <button id="ai-cancel" class="ghost">Cancel</button>
   </div>
 </div>
 
@@ -793,6 +809,7 @@ function loadShopData(){
   if(!d.market.USD) d.market.USD={val:DEFRATE.USD,manual:false};
   if(d.cur!=="INR"&&d.cur!=="USD") d.cur="INR";
   if(!Array.isArray(d.cashlog)) d.cashlog=[];
+  if(!Array.isArray(d.custom)) d.custom=[];
   return d;
 }
 function saveShop(){ localStorage.setItem(SHOP_KEY,JSON.stringify(shopData)); }
@@ -800,7 +817,7 @@ function itemState(id){ let s=shopData.items[id]; if(!s) s=shopData.items[id]={d
   if(!s.method) s.method="cash"; if(s.wt===undefined) s.wt=null; if(s.est===undefined) s.est=null;
   if(!Array.isArray(s.splits)||!s.splits.length) s.splits=[{who:(s.who??null),qty:(s.qty??null)}];
   delete s.qty; delete s.who; return s; }
-function estOf(id){ for(const g of SHOP)for(const it of g.items) if(it.id===id) return it; return null; }
+function estOf(id){ for(const g of allGroups())for(const it of g.items) if(String(it.id)===String(id)) return it; return null; }
 function rowQty(it,sp,i){ return sp[i].qty!=null?sp[i].qty:(i===0?it.qty:0); }
 function itemQty(it,st){ let t=0; st.splits.forEach((r,i)=>t+=rowQty(it,st.splits,i)); return t; }
 function effWt(it,st){ return st.wt!=null?st.wt:(it.wt||0); }
@@ -858,6 +875,8 @@ $("#shop").addEventListener("click",e=>{
   if(e.target.id==="sh-cash-add"){ const hv=+$("#sh-cash-home").value, bv=+$("#sh-cash-baht").value;
     if(hv>0&&bv>0){ shopData.cashlog.push({cur:shopData.cur,home:hv,baht:bv}); saveShop(); renderShop(); } return; }
   if(e.target.id==="sh-rate-tag"){ const r=shopData.market[shopData.cur]; r.manual=false; r.val=DEFRATE[shopData.cur]; saveShop(); renderShop(); fetchRates(); return; }
+  if(e.target.id==="sh-additem"){ openAddItem(); return; }
+  const idel=e.target.closest(".sh-item-del"); if(idel){ shopData.custom=shopData.custom.filter(x=>x.id!==idel.dataset.id); delete shopData.items[idel.dataset.id]; saveShop(); renderShop(); return; }
   if(e.target.id==="sh-reset") shopReset();
 });
 $("#shop").addEventListener("input",e=>{
@@ -889,6 +908,21 @@ const SHOP=[
    {id:"p3",nm:"Poy-Sian Nasal Inhaler",meta:"pack of 6",qty:1,unit:100,total:100,wt:35,ok:"฿100 for the pack"}
  ]}
 ];
+function customGroup(){ return (shopData.custom&&shopData.custom.length)?[{k:"🛒 Added by you",note:"your own items · saved on this device",color:"#2c7a4b",custom:true,items:shopData.custom}]:[]; }
+function allGroups(){ return SHOP.concat(customGroup()); }
+function openAddItem(){ ["ai-name","ai-qty","ai-unit","ai-store"].forEach(id=>{const e=$("#"+id); if(e)e.value="";}); $("#ai-err").textContent=""; $("#additem").style.display="flex"; $("#ai-name").focus(); }
+function closeAddItem(){ $("#additem").style.display="none"; }
+function submitItem(){
+  const nm=$("#ai-name").value.trim(); if(!nm){ $("#ai-err").textContent="Enter what to buy"; return; }
+  const qty=Math.max(1,parseInt($("#ai-qty").value)||1), unit=Math.max(0,+$("#ai-unit").value||0), store=$("#ai-store").value.trim();
+  shopData.custom.push({id:"c"+Date.now().toString(36),nm,meta:store||"added by you",qty,unit,total:unit*qty,wt:0}); saveShop(); renderShop(); closeAddItem();
+}
+(function wireAddItem(){
+  const go=$("#ai-go"); if(go) go.onclick=submitItem;
+  const cx=$("#ai-cancel"); if(cx) cx.onclick=closeAddItem;
+  const ov=$("#additem"); if(ov) ov.addEventListener("click",e=>{ if(e.target===ov) closeAddItem(); });
+  const nm=$("#ai-name"); if(nm) nm.addEventListener("keydown",e=>{ if(e.key==="Enter") submitItem(); });
+})();
 function ratePanelHTML(){
   const sym=curSym(), d=dp();
   const nconv=shopData.cashlog.filter(e=>e.cur===shopData.cur).length;
@@ -911,10 +945,10 @@ function ratePanelHTML(){
 }
 function renderShop(){
   const sym=curSym();
-  let est=0; for(const g of SHOP)for(const it of g.items) est+=it.total;
+  let est=0; for(const g of allGroups())for(const it of g.items) est+=it.total;
   let h=`<div class="sh-head"><h2>🛍️ Bangkok shopping list</h2>
     <div class="sh-sub">tap ✓ when you've bought it · enter the <b>total</b> you paid, how many &amp; who for · everything saves automatically as you type — no submit button</div>
-    <div class="sh-caveat">📌 This is <b>${esc(STAY_ADMIN)}'s</b> personal shopping list (shopping for a friend). Everything saves only on your own device. Want your own list? Just ask ${esc(STAY_ADMIN)}.</div>
+    <div class="sh-caveat">📌 This is <b>${esc(STAY_ADMIN)}'s</b> shopping list. Everything saves only on your own device — and you can <b>add your own items</b> at the bottom.</div>
     <div class="sh-bar">
       <div class="sh-stat"><em>Got</em><b id="sh-done">0/10</b><span>items</span></div>
       <div class="sh-stat"><em>Spent</em><b id="sh-spent">฿0</b><span id="sh-spent-c">≈ ${sym}0</span></div>
@@ -924,7 +958,7 @@ function renderShop(){
     <div class="sh-owes" id="sh-owes"></div>
     ${ratePanelHTML()}
   </div>`;
-  for(const g of SHOP){
+  for(const g of allGroups()){
     h+=`<div class="sh-store"><div class="sh-shead"><span class="sh-dot" style="background:${g.color}"></span>${esc(g.k)} <small>· ${esc(g.note)}</small></div>`;
     for(const it of g.items){
       const st=itemState(it.id);
@@ -939,7 +973,7 @@ function renderShop(){
           ${flag}
           <div class="sh-edit">
             <label class="sh-lbl">Total paid <input class="sh-p" data-id="${it.id}" type="number" inputmode="decimal" min="0" value="${pv}" placeholder="${it.total}">฿</label>
-            ${it.unit?`<label class="sh-est-hint">est ฿<input class="sh-est" data-id="${it.id}" type="number" inputmode="decimal" min="0" value="${st.est!=null?st.est:it.unit}" placeholder="${it.unit}">/ea</label>`:""}
+            ${(it.unit!=null)?`<label class="sh-est-hint">est ฿<input class="sh-est" data-id="${it.id}" type="number" inputmode="decimal" min="0" value="${st.est!=null?st.est:it.unit}" placeholder="${it.unit}">/ea</label>`:""}
             <span class="sh-method"><button data-id="${it.id}" data-m="cash" class="${st.method==="card"?"":"on"}">Cash</button><button data-id="${it.id}" data-m="card" class="${st.method==="card"?"on":""}">Card</button></span>
             <span class="sh-conv" data-conv="${it.id}">${convText(st,it)}</span>
             <span class="${puClass(st,it)}" data-pu="${it.id}">${puText(st,it)}</span>
@@ -955,6 +989,7 @@ function renderShop(){
             <div class="sh-split-foot"><button class="sh-split-add" data-id="${it.id}">+ add another person</button><span class="sh-split-tot" data-id="${it.id}">total: ${itemQty(it,st)} unit${itemQty(it,st)===1?"":"s"}</span></div>
           </div>
           <div class="sh-wtline"><span>Weight</span> <input class="sh-wt" data-id="${it.id}" type="number" inputmode="numeric" min="0" value="${st.wt!=null?st.wt:it.wt}" aria-label="weight per unit"> <span>g each →</span> <b class="sh-wttot" data-wt="${it.id}">${fmtKg(lineWt(it,st))}</b></div>
+          ${g.custom?`<button class="sh-item-del" data-id="${it.id}">✕ remove this item</button>`:""}
         </div>
         <div class="sh-price">฿<span data-ptot="${it.id}">${estTotOf(it,st).toLocaleString()}</span><small>est · ฿<span data-pea="${it.id}">${effEst(it,st)}</span> ea</small></div>
       </div>`;
@@ -965,6 +1000,7 @@ function renderShop(){
     <p>• <b>Watsons</b> is in every mall; <b>7-Eleven</b> on every corner; <b>Pratunam market</b> is the main shopping stop (a bit of a trek from your stay — pair it with a map day).</p>
     <p>• <b>Check Watsons offers</b> — if something's discounted, grab extra (especially the gel-mask pouches).</p>
     <p>• Items 1 &amp; 5 are <b>Watsons' own brand</b> — only at Watsons.</p></div>
+    <button class="sh-additem" id="sh-additem">➕ Add your own item</button>
     <button class="sh-reset" id="sh-reset">Reset all</button>`;
   $("#shop").innerHTML=h;
   $("#shop").querySelectorAll(".sh-curpick button").forEach(b=> b.classList.toggle("on",b.dataset.cur===shopData.cur));
@@ -973,7 +1009,7 @@ function renderShop(){
 }
 function shopStats(){
   let n=0,spentB=0,spentH=0,all=0,estB=0,totWt=0;
-  for(const g of SHOP)for(const it of g.items){ all++; const st=itemState(it.id); estB+=estTotOf(it,st); totWt+=lineWt(it,st); if(st.done)n++; if(st.paid!=null){ spentB+=(+st.paid||0); spentH+=costHome(st); } }
+  for(const g of allGroups())for(const it of g.items){ all++; const st=itemState(it.id); estB+=estTotOf(it,st); totWt+=lineWt(it,st); if(st.done)n++; if(st.paid!=null){ spentB+=(+st.paid||0); spentH+=costHome(st); } }
   const sym=curSym();
   setTxt("#sh-done",n+"/"+all);
   setTxt("#sh-spent","฿"+spentB.toLocaleString());
@@ -984,7 +1020,7 @@ function shopStats(){
 function updateOwes(){
   const el=$("#sh-owes"); if(!el) return;
   const map={};
-  for(const g of SHOP)for(const it of g.items){ const st=itemState(it.id); if(st.paid==null) continue;
+  for(const g of allGroups())for(const it of g.items){ const st=itemState(it.id); if(st.paid==null) continue;
     const tot=itemQty(it,st)||1, paid=+st.paid||0, home=costHome(st), wtU=effWt(it,st);
     st.splits.forEach((r,i)=>{ const q=rowQty(it,st.splits,i); if(q<=0) return; const w=(r.who&&r.who.trim())||defName();
       if(!map[w]) map[w]={baht:0,home:0,wt:0}; map[w].baht+=paid*q/tot; map[w].home+=home*q/tot; map[w].wt+=q*wtU; }); }
