@@ -692,7 +692,6 @@ function loadShopData(){
   if(!d.market.USD) d.market.USD={val:DEFRATE.USD,manual:false};
   if(d.cur!=="INR"&&d.cur!=="USD") d.cur="INR";
   if(!Array.isArray(d.cashlog)) d.cashlog=[];
-  if(typeof d.forName!=="string") d.forName="Noney";
   return d;
 }
 function saveShop(){ localStorage.setItem(SHOP_KEY,JSON.stringify(shopData)); }
@@ -707,7 +706,7 @@ function effWt(it,st){ return st.wt!=null?st.wt:(it.wt||0); }
 function lineWt(it,st){ return itemQty(it,st)*effWt(it,st); }
 function fmtKg(g){ return (g/1000).toFixed(2)+" kg"; }
 function updateSplitTot(id){ const it=estOf(id),st=itemState(id),el=$("#shop").querySelector(`.sh-split-tot[data-id="${id}"]`); if(el) el.textContent="total: "+itemQty(it,st); }
-function defName(){ return (shopData.forName&&shopData.forName.trim())||"Noney"; }
+function defName(){ return "Unassigned"; }
 function curSym(){ return shopData.cur==="INR"?"₹":"$"; }
 function dp(){ return shopData.cur==="INR"?3:4; }
 function fmtHome(v){ return shopData.cur==="INR"?Math.round(v||0).toLocaleString():(+(v||0)).toFixed(2); }
@@ -837,7 +836,7 @@ function renderShop(){
           <div class="sh-splits">
             ${st.splits.map((r,i)=>`<div class="sh-split">
               <label>Qty <input class="sh-q" data-id="${it.id}" data-row="${i}" type="number" inputmode="numeric" min="0" value="${r.qty!=null?r.qty:(i===0?it.qty:"")}" placeholder="${i===0?it.qty:0}"></label>
-              <label>For <input class="sh-who" data-id="${it.id}" data-row="${i}" value="${esc(r.who||"")}" placeholder="${esc(defName())}" maxlength="24"></label>
+              <label>For <input class="sh-who" data-id="${it.id}" data-row="${i}" value="${esc(r.who||"")}" placeholder="who?" maxlength="24"></label>
               ${st.splits.length>1?`<button class="sh-split-del" data-id="${it.id}" data-row="${i}" title="remove">✕</button>`:""}
             </div>`).join("")}
             <div class="sh-split-foot"><button class="sh-split-add" data-id="${it.id}">+ split for someone else</button><span class="sh-split-tot" data-id="${it.id}">total: ${itemQty(it,st)}</span></div>
