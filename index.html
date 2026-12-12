@@ -108,6 +108,10 @@
   .modal h2{margin:0 0 6px;font-size:20px}
   .modal p{margin:0 0 16px;color:var(--muted);font-size:14px}
   .modal input{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:10px;font-size:16px;margin:0 0 12px}
+  .modal select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;font-size:15px;background:#fff;margin:0 0 12px}
+  .ap-l{display:block;font-size:12px;color:var(--muted);text-align:left;margin:0 0 2px}
+  .modal button.ghost{background:#efece4;color:#55534c;margin-top:8px}
+  .noreel{height:120px;display:flex;align-items:center;justify-content:center;color:#b4b2a9;font-size:13px;font-weight:600}
   .modal button{width:100%;padding:12px;border:0;border-radius:10px;background:var(--ink);color:#fff;
     font-size:15px;font-weight:600;cursor:pointer}
   .modal .err{color:#c0392b;font-size:13px;min-height:16px;margin:-6px 0 8px}
@@ -226,6 +230,7 @@
       <button class="tab" id="tab-shop" style="display:none">🛍 Shop</button>
       <span class="spacer"></span>
       <button class="mini" id="resort">↻ Most wanted</button>
+      <button class="mini" id="addplace">＋ Add place</button>
     </div>
     <div class="cats" id="cats"></div>
   </header>
@@ -252,6 +257,19 @@
     <div class="err" id="gate-err"></div>
     <input id="gate-input" placeholder="e.g. Dana" maxlength="24" autocomplete="off">
     <button id="gate-go">Start voting</button>
+  </div>
+</div>
+
+<div class="ov" id="addpl" style="display:none">
+  <div class="modal">
+    <h2>Add a place</h2>
+    <p>We’ll find it on the map and add it to the list for everyone to vote on.</p>
+    <div class="err" id="ap-err"></div>
+    <input id="ap-name" placeholder="Place name (or paste a Google Maps link)" maxlength="80" autocomplete="off">
+    <label class="ap-l">Category <select id="ap-cat"></select></label>
+    <input id="ap-reel" placeholder="Instagram reel link (optional)" maxlength="200" autocomplete="off">
+    <button id="ap-go">Add place</button>
+    <button id="ap-cancel" class="ghost">Cancel</button>
   </div>
 </div>
 
@@ -353,7 +371,8 @@ function updateTally(p){
 function buildCard(p){
   const el=document.createElement("div"); el.className="card"; el.dataset.id=p.id;
   const dir=`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
-  const extra = p.reels.slice(1).map((u,i)=>`<a href="${esc(u)}" target="_blank" rel="noopener">reel ${i+2}</a>`).join("");
+  const reels = p.reels||[];
+  const extra = reels.slice(1).map((u,i)=>`<a href="${esc(u)}" target="_blank" rel="noopener">reel ${i+2}</a>`).join("");
   el.innerHTML=`
     <div class="chd">
       <span class="dot" style="background:${esc(p.color)}"></span>
@@ -361,7 +380,7 @@ function buildCard(p){
       <span class="rank"></span>
     </div>
     <div class="reel">
-      <button class="reelbtn"><span class="ic">▶</span> Watch reel</button>
+      ${reels.length?`<button class="reelbtn"><span class="ic">▶</span> Watch reel</button>`:`<div class="noreel">No reel yet</div>`}
     </div>
     ${extra?`<div class="morereels">More: ${extra}</div>`:""}
     <div class="vrow">
@@ -371,7 +390,7 @@ function buildCard(p){
       ${CHOICES.map(c=>`<div class="wl" data-c="${c}"><span class="lbl">${c}</span><span class="names"><span class="none">—</span></span></div>`).join("")}
     </div>
     <a class="dir" href="${dir}" target="_blank" rel="noopener">Directions ›</a>`;
-  el.querySelector(".reelbtn").onclick=e=>playReel(e.currentTarget,p.reels[0]);
+  const rb=el.querySelector(".reelbtn"); if(rb) rb.onclick=e=>playReel(e.currentTarget,reels[0]);
   CHOICES.forEach(c=> el.querySelector(`.vb[data-c=${c}]`).onclick=()=>vote(p,c));
   cardEls[p.id]=el; return el;
 }
@@ -480,6 +499,82 @@ function updateCount(){
   const mine=places.filter(p=>CHOICES.some(c=>votes[pid(p)][c].has(voter))).length;
   $("#count").textContent = voter ? `You’ve voted on ${mine} of ${places.length}.` : `${places.length} places.`;
 }
+
+// ---- user-added places ----
+const CATS=["food","cafe","bar/nightlife","shopping","attraction","experience/show","hotel","neighbourhood/street"];
+const CAT_COLOR={food:"#DB4437",cafe:"#F4902F","bar/nightlife":"#9C27B0",shopping:"#EC407A",attraction:"#4FC3F7","experience/show":"#0F9D58",hotel:"#4285F4","neighbourhood/street":"#9E9E9E"};
+const CAT_KW=[
+ ["cafe",["cafe","coffee","espresso","roaster","matcha","bakery","patisserie","dessert","tea "]],
+ ["bar/nightlife",["rooftop","sky bar","skybar"," bar","cocktail","club","lounge","pub","speakeasy","nightlife"]],
+ ["hotel",["hotel","resort","hostel"," inn","regency","hyatt","marriott","airbnb","suites","residence"]],
+ ["experience/show",["stadium","muay thai","academy","theatre","theater","cinema","spa","massage","cooking class","workshop","studio","gym","show"]],
+ ["shopping",["mall","market","shopping","store","plaza","outlet","bazaar","emporium","paragon","terminal 21","mbk","iconsiam","shop"]],
+ ["food",["restaurant","eatery","kitchen","diner","bbq","noodle","ramen","sushi","izakaya","grill","buffet","seafood","steak","street food","food"]],
+ ["attraction",["temple","wat","palace","museum","park","zoo","garden","shrine","tower","ancient","gallery","aquarium","landmark","viewpoint","view point"]],
+ ["neighbourhood/street",["chinatown","district","neighbourhood","road"," street","soi","alley","old town"]]
+];
+function classify(name){ const s=" "+(name||"").toLowerCase()+" "; for(const [cat,kws] of CAT_KW){ if(kws.some(k=>s.includes(k))) return cat; } return "attraction"; }
+async function geocode(q){
+  try{ const r=await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&q="+encodeURIComponent(q),{headers:{Accept:"application/json"}});
+    const d=await r.json(); if(d&&d[0]) return {lat:+d[0].lat,lng:+d[0].lon}; }catch(e){}
+  return null;
+}
+function placeFromRow(row){ return {id:row.id,name:row.name,cat:row.cat,color:CAT_COLOR[row.cat]||"#999",city:row.city||"",lat:+row.lat,lng:+row.lng,reels:row.reel?[row.reel]:[],userAdded:true}; }
+async function loadUserPlaces(){
+  if(!sb) return;
+  try{ const {data,error}=await sb.from("wwg_places").select("id,name,cat,lat,lng,reel,city").eq("trip",trip.slug);
+    if(error) throw error;
+    (data||[]).forEach(row=>{ if(!places.some(x=>String(x.id)===String(row.id))) places.push(placeFromRow(row)); });
+  }catch(e){}
+}
+function addMarker(p){
+  const m=L.circleMarker([p.lat,p.lng],{radius:8,weight:2,color:"#fff",fillColor:p.color,fillOpacity:1}).addTo(map);
+  m.bindPopup(`<div class="pp"><b>${esc(p.name)}</b><br><span style="color:#6b6a64">${esc(p.cat)}</span><br><button>See reel & vote ›</button></div>`);
+  m.on("popupopen",ev=>{ ev.popup.getElement().querySelector("button").onclick=()=>jumpTo(p); });
+  markers[p.id]=m; return m;
+}
+function addPlaceLocal(row){
+  if(places.some(x=>String(x.id)===String(row.id))) return;
+  const p=placeFromRow(row); places.push(p); votes[pid(p)]=emptyTally();
+  activeCats.add(p.cat); renderCats();
+  if(map) addMarker(p);
+  renderCarousel(true);
+}
+let apCatTouched=false;
+function openAddPlace(){
+  if(!voter){ showGate(""); return; }
+  apCatTouched=false; $("#ap-err").textContent=""; $("#ap-name").value=""; $("#ap-reel").value=""; $("#ap-cat").value="attraction";
+  $("#addpl").style.display="flex"; $("#ap-name").focus();
+}
+function closeAddPlace(){ $("#addpl").style.display="none"; }
+async function submitPlace(){
+  const name=$("#ap-name").value.trim();
+  if(!name){ $("#ap-err").textContent="Enter a place name"; return; }
+  const cat=$("#ap-cat").value||classify(name);
+  let reel=$("#ap-reel").value.trim(); if(reel&&!/^https?:\/\//i.test(reel)) reel="https://"+reel;
+  const btn=$("#ap-go"); btn.disabled=true; btn.textContent="Finding location…"; $("#ap-err").textContent="";
+  let c=parseLatLng(name);
+  if(!c&&/^https?:\/\//i.test(name)) c=await expandLink(name);
+  if(!c) c=await geocode(name+(trip.name?(", "+trip.name):""));
+  if(!c) c=await geocode(name);
+  btn.disabled=false; btn.textContent="Add place";
+  if(!c){ $("#ap-err").textContent="Couldn’t find that. Try a fuller name, or paste coordinates / a Maps link."; return; }
+  const id="u"+Date.now().toString(36);
+  const row={id,trip:trip.slug,name,cat,lat:c.lat,lng:c.lng,reel:reel||null,city:trip.name||"",added_by:voter||""};
+  if(sb){ try{ const res=await sb.from("wwg_places").insert(row); if(res.error) throw res.error; }
+    catch(e){ $("#ap-err").textContent="Couldn’t save it to the shared list — the places table may not be set up yet."; return; } }
+  addPlaceLocal(row); closeAddPlace();
+  const p=places.find(x=>String(x.id)===String(id)); if(p) jumpTo(p);
+}
+(function wireAddPlace(){
+  const sel=$("#ap-cat"); if(sel){ sel.innerHTML=CATS.map(c=>`<option value="${c}">${c}</option>`).join(""); sel.addEventListener("change",()=>{ apCatTouched=true; }); }
+  const ap=$("#addplace"); if(ap) ap.onclick=openAddPlace;
+  const nm=$("#ap-name"); if(nm){ nm.addEventListener("input",()=>{ if(!apCatTouched) $("#ap-cat").value=classify(nm.value); });
+    nm.addEventListener("keydown",e=>{ if(e.key==="Enter") submitPlace(); }); }
+  const go=$("#ap-go"); if(go) go.onclick=submitPlace;
+  const cx=$("#ap-cancel"); if(cx) cx.onclick=closeAddPlace;
+  const ov=$("#addpl"); if(ov) ov.addEventListener("click",e=>{ if(e.target===ov) closeAddPlace(); });
+})();
 
 // ---- stay location + distance from stay ----
 const STAY_ICON = L.divIcon({className:"stay-ic", html:"🏨", iconSize:[26,26], iconAnchor:[13,24], popupAnchor:[0,-22]});
@@ -637,12 +732,7 @@ function initMap(){
   map=L.map("map",{scrollWheelZoom:true}).setView(trip.center,trip.zoom);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
     {maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
-  places.forEach(p=>{
-    const m=L.circleMarker([p.lat,p.lng],{radius:8,weight:2,color:"#fff",fillColor:p.color,fillOpacity:1}).addTo(map);
-    m.bindPopup(`<div class="pp"><b>${esc(p.name)}</b><br><span style="color:#6b6a64">${esc(p.cat)}</span><br><button>See reel & vote ›</button></div>`);
-    m.on("popupopen",ev=>{ ev.popup.getElement().querySelector("button").onclick=()=>jumpTo(p); });
-    markers[p.id]=m;
-  });
+  places.forEach(addMarker);
   map.on("click",onMapClick);
   drawStayMarker();
   updateMarkers();
@@ -679,7 +769,7 @@ function showView(v){
   $("#tab-map").classList.toggle("on",onMap);
   $("#tab-shop").classList.toggle("on",onShop);
   $("#tab-list").classList.toggle("on",!onMap&&!onShop);
-  ["#cats","#count","#staybar","#resort"].forEach(s=>{ const el=$(s); if(el) el.style.display=onShop?"none":""; });
+  ["#cats","#count","#staybar","#resort","#addplace"].forEach(s=>{ const el=$(s); if(el) el.style.display=onShop?"none":""; });
   if(onMap){ if(!map) initMap(); setTimeout(()=>map.invalidateSize(),60); }
   if(onShop) renderShop();
 }
@@ -914,6 +1004,11 @@ function subscribe(){
     })
     .on("postgres_changes",{event:"*",schema:"public",table:STAY_TABLE,filter:`trip=eq.${trip.slug}`},async()=>{
       await loadStay();
+    })
+    .on("postgres_changes",{event:"*",schema:"public",table:"wwg_places",filter:`trip=eq.${trip.slug}`},async()=>{
+      await loadUserPlaces(); await loadVotes();
+      renderCats(); if(map) places.forEach(p=>{ if(!markers[p.id]) addMarker(p); });
+      places.forEach(updateTally); renderCarousel(true); updateMarkers(); updateCount();
     }).subscribe();
 }
 
@@ -922,6 +1017,7 @@ async function selectTrip(slug){
   if(map){ map.remove(); map=null; markers={}; }
   stay=null; dists={}; stayMarker=null; setStayMode=false;
   await loadTripData(slug);
+  await loadUserPlaces();
   await loadVotes();
   renderCats();
   renderCarousel(true);
