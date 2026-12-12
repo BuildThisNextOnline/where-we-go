@@ -184,12 +184,18 @@
   .sh-method button.on{background:var(--ink);color:#fff}
   .sh-edit .sh-who{width:86px}
   .sh-edit .sh-wt{width:56px}
-  .sh-splits{margin-top:6px;padding-left:2px}
-  .sh-split{display:flex;align-items:center;gap:8px;margin-top:4px}
-  .sh-split label{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px}
+  .sh-lbl{font-weight:600;color:var(--ink)!important}
+  .sh-perunit{font-size:12px;color:#2c7a4b;font-weight:600}
+  .sh-splits{margin-top:8px;padding-left:2px}
+  .sh-splits-h{font-size:11px;letter-spacing:.03em;text-transform:uppercase;color:#b2b2b2;margin:0 0 3px}
+  .sh-split{display:flex;align-items:center;gap:6px;margin-top:4px}
+  .sh-split .sh-x{font-size:12px;color:var(--muted)}
   .sh-split input{padding:5px 7px;border:1px solid var(--line);border-radius:7px;font-size:14px;background:#fff}
-  .sh-split .sh-q{width:56px}
-  .sh-split .sh-who{width:112px}
+  .sh-split .sh-q{width:52px}
+  .sh-split .sh-who{width:120px}
+  .sh-wtline{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--muted)}
+  .sh-wtline input{width:56px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;font-size:14px;background:#fff}
+  .sh-wtline b{color:var(--ink)}
   .sh-split-del{border:none;background:#f6dede;color:#b23;border-radius:6px;width:22px;height:22px;cursor:pointer;font-size:11px;line-height:1;flex:none}
   .sh-split-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
   .sh-split-add{border:1px dashed var(--line);background:transparent;color:#2c5d8a;border-radius:8px;padding:3px 9px;font-size:12px;cursor:pointer}
@@ -705,7 +711,12 @@ function itemQty(it,st){ let t=0; st.splits.forEach((r,i)=>t+=rowQty(it,st.split
 function effWt(it,st){ return st.wt!=null?st.wt:(it.wt||0); }
 function lineWt(it,st){ return itemQty(it,st)*effWt(it,st); }
 function fmtKg(g){ return (g/1000).toFixed(2)+" kg"; }
-function updateSplitTot(id){ const it=estOf(id),st=itemState(id),el=$("#shop").querySelector(`.sh-split-tot[data-id="${id}"]`); if(el) el.textContent="total: "+itemQty(it,st); }
+function puText(st,it){ const q=itemQty(it,st); return (st.paid!=null&&q>0)?"= ฿"+Math.round(st.paid/q).toLocaleString()+" each":""; }
+function refreshItem(id){ const it=estOf(id),st=itemState(id),qty=itemQty(it,st),s=$("#shop");
+  const c=s.querySelector(`[data-conv="${id}"]`); if(c) c.textContent=convText(st,it);
+  const pu=s.querySelector(`[data-pu="${id}"]`); if(pu) pu.textContent=puText(st,it);
+  const w=s.querySelector(`[data-wt="${id}"]`); if(w) w.textContent=fmtKg(lineWt(it,st));
+  const tt=s.querySelector(`.sh-split-tot[data-id="${id}"]`); if(tt) tt.textContent="total: "+qty+" unit"+(qty===1?"":"s"); }
 function defName(){ return "Unassigned"; }
 function curSym(){ return shopData.cur==="INR"?"₹":"$"; }
 function dp(){ return shopData.cur==="INR"?3:4; }
@@ -751,12 +762,10 @@ $("#shop").addEventListener("click",e=>{
 });
 $("#shop").addEventListener("input",e=>{
   const t=e.target;
-  if(t.classList.contains("sh-q")){ const st=itemState(t.dataset.id); st.splits[+t.dataset.row].qty=t.value===""?null:+t.value; saveShop(); updateSplitTot(t.dataset.id); shopStats(); updateOwes(); return; }
-  if(t.classList.contains("sh-wt")){ itemState(t.dataset.id).wt=t.value===""?null:+t.value; saveShop(); shopStats(); updateOwes(); return; }
+  if(t.classList.contains("sh-q")){ const st=itemState(t.dataset.id); st.splits[+t.dataset.row].qty=t.value===""?null:+t.value; saveShop(); refreshItem(t.dataset.id); shopStats(); updateOwes(); return; }
+  if(t.classList.contains("sh-wt")){ itemState(t.dataset.id).wt=t.value===""?null:+t.value; saveShop(); refreshItem(t.dataset.id); shopStats(); updateOwes(); return; }
   if(t.classList.contains("sh-who")){ itemState(t.dataset.id).splits[+t.dataset.row].who=t.value||null; saveShop(); updateOwes(); return; }
-  if(t.classList.contains("sh-p")){ const st=itemState(t.dataset.id); st.paid=t.value===""?null:+t.value;
-    const c=$("#shop").querySelector(`[data-conv="${t.dataset.id}"]`); if(c) c.textContent=convText(st,estOf(t.dataset.id));
-    saveShop(); shopStats(); updateOwes(); return; }
+  if(t.classList.contains("sh-p")){ const st=itemState(t.dataset.id); st.paid=t.value===""?null:+t.value; saveShop(); refreshItem(t.dataset.id); shopStats(); updateOwes(); return; }
   if(t.id==="sh-rate-val"){ const r=shopData.market[shopData.cur];
     if(t.value!==""&&!isNaN(+t.value)){ r.val=+t.value; r.manual=true; } saveShop(); refreshDerived(); return; }
 });
@@ -803,7 +812,7 @@ function renderShop(){
   const sym=curSym();
   let est=0; for(const g of SHOP)for(const it of g.items) est+=it.total;
   let h=`<div class="sh-head"><h2>🛍️ Bangkok shopping list</h2>
-    <div class="sh-sub">tap ✓ when bought · log qty, price, who it's for &amp; cash/card · saves on this device</div>
+    <div class="sh-sub">tap ✓ when you've bought it · enter the <b>total</b> you paid, how many &amp; who for · everything saves automatically as you type — no submit button</div>
     <div class="sh-caveat">📌 This is <b>${esc(STAY_ADMIN)}'s</b> personal shopping list (shopping for a friend). Everything saves only on your own device. Want your own list? Just ask ${esc(STAY_ADMIN)}.</div>
     <div class="sh-bar">
       <div class="sh-stat"><em>Got</em><b id="sh-done">0/10</b><span>items</span></div>
@@ -828,19 +837,22 @@ function renderShop(){
           <div class="sh-meta">${ql}${esc(it.meta)}</div>
           ${flag}
           <div class="sh-edit">
-            <label>Paid ฿ <input class="sh-p" data-id="${it.id}" type="number" inputmode="decimal" min="0" value="${pv}" placeholder="${it.total}"></label>
-            <label>Wt g <input class="sh-wt" data-id="${it.id}" type="number" inputmode="numeric" min="0" value="${st.wt!=null?st.wt:it.wt}"></label>
+            <label class="sh-lbl">Total paid <input class="sh-p" data-id="${it.id}" type="number" inputmode="decimal" min="0" value="${pv}" placeholder="${it.total}">฿</label>
             <span class="sh-method"><button data-id="${it.id}" data-m="cash" class="${st.method==="card"?"":"on"}">Cash</button><button data-id="${it.id}" data-m="card" class="${st.method==="card"?"on":""}">Card</button></span>
             <span class="sh-conv" data-conv="${it.id}">${convText(st,it)}</span>
+            <span class="sh-perunit" data-pu="${it.id}">${puText(st,it)}</span>
           </div>
           <div class="sh-splits">
+            <div class="sh-splits-h">How many &amp; who it's for</div>
             ${st.splits.map((r,i)=>`<div class="sh-split">
-              <label>Qty <input class="sh-q" data-id="${it.id}" data-row="${i}" type="number" inputmode="numeric" min="0" value="${r.qty!=null?r.qty:(i===0?it.qty:"")}" placeholder="${i===0?it.qty:0}"></label>
-              <label>For <input class="sh-who" data-id="${it.id}" data-row="${i}" value="${esc(r.who||"")}" placeholder="who?" maxlength="24"></label>
+              <input class="sh-q" data-id="${it.id}" data-row="${i}" type="number" inputmode="numeric" min="0" value="${r.qty!=null?r.qty:(i===0?it.qty:"")}" placeholder="${i===0?it.qty:0}" aria-label="quantity">
+              <span class="sh-x">for</span>
+              <input class="sh-who" data-id="${it.id}" data-row="${i}" value="${esc(r.who||"")}" placeholder="who?" maxlength="24" aria-label="for whom">
               ${st.splits.length>1?`<button class="sh-split-del" data-id="${it.id}" data-row="${i}" title="remove">✕</button>`:""}
             </div>`).join("")}
-            <div class="sh-split-foot"><button class="sh-split-add" data-id="${it.id}">+ split for someone else</button><span class="sh-split-tot" data-id="${it.id}">total: ${itemQty(it,st)}</span></div>
+            <div class="sh-split-foot"><button class="sh-split-add" data-id="${it.id}">+ add another person</button><span class="sh-split-tot" data-id="${it.id}">total: ${itemQty(it,st)} unit${itemQty(it,st)===1?"":"s"}</span></div>
           </div>
+          <div class="sh-wtline"><span>Weight</span> <input class="sh-wt" data-id="${it.id}" type="number" inputmode="numeric" min="0" value="${st.wt!=null?st.wt:it.wt}" aria-label="weight per unit"> <span>g each →</span> <b class="sh-wttot" data-wt="${it.id}">${fmtKg(lineWt(it,st))}</b></div>
         </div>
         <div class="sh-price">฿${it.total.toLocaleString()}<small>est${it.qty>1?" · ฿"+it.unit+" ea":""}</small></div>
       </div>`;
