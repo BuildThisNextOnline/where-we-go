@@ -117,6 +117,35 @@
   .leaflet-tooltip.cnt{background:#0f9d58;color:#fff;border:0;border-radius:999px;padding:0 5px;
     font-size:11px;font-weight:700;box-shadow:none;min-width:12px;text-align:center}
   .leaflet-tooltip.cnt:before{display:none}
+  #shop{display:none;padding:2px 0 24px}
+  .sh-head h2{margin:0 0 2px;font-size:18px}
+  .sh-sub{color:var(--muted);font-size:13px;margin:0 0 10px}
+  .sh-bar{display:flex;gap:8px;margin:0 0 16px}
+  .sh-stat{flex:1;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;text-align:center}
+  .sh-stat b{display:block;font-size:19px;line-height:1.1}
+  .sh-stat span{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  .sh-store{margin:0 0 18px}
+  .sh-shead{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+  .sh-shead small{font-weight:500;color:var(--muted);text-transform:none;letter-spacing:0;font-size:12px}
+  .sh-dot{width:10px;height:10px;border-radius:50%}
+  .sh-item{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:0 0 8px;cursor:pointer;align-items:flex-start}
+  .sh-item:active{background:#f2efea}
+  .sh-box{flex:0 0 24px;width:24px;height:24px;border:2px solid var(--line);border-radius:7px;margin-top:1px;display:flex;align-items:center;justify-content:center;font-size:15px;color:#fff;background:#fff}
+  .sh-item.done .sh-box{background:#0f9d58;border-color:#0f9d58}
+  .sh-item.done .sh-nm{text-decoration:line-through;color:var(--muted)}
+  .sh-body{flex:1;min-width:0}
+  .sh-nm{font-weight:600}
+  .sh-meta{font-size:13px;color:var(--muted);margin-top:2px}
+  .sh-qty{display:inline-block;background:#f0ece6;border-radius:6px;padding:0 6px;font-weight:700;font-size:12px}
+  .sh-price{flex:0 0 auto;font-weight:700;white-space:nowrap;text-align:right}
+  .sh-price small{display:block;font-weight:500;color:var(--muted);font-size:11px}
+  .sh-note{font-size:12px;color:#9a7b2e;background:#fdf6e3;border-radius:7px;padding:4px 8px;margin-top:6px;display:inline-block}
+  .sh-note.ok{color:#2b7a4b;background:#e8f7ee}
+  .sh-tips{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 14px}
+  .sh-tips h3{margin:0 0 6px;font-size:14px}
+  .sh-tips p{margin:0 0 8px;font-size:14px;color:#3a3732}
+  .sh-tips p:last-child{margin:0}
+  .sh-reset{display:block;width:100%;padding:10px;border:1px solid var(--line);background:#fff;border-radius:10px;color:var(--muted);font-size:13px;cursor:pointer}
   .pp b{font-size:14px} .pp button{margin-top:6px;border:1px solid var(--line);background:#fff;
     border-radius:8px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer}
 </style>
@@ -136,6 +165,7 @@
     <div class="tabs">
       <button class="tab on" id="tab-list">List</button>
       <button class="tab" id="tab-map">Map</button>
+      <button class="tab" id="tab-shop" style="display:none">🛍 Shop</button>
       <span class="spacer"></span>
       <button class="mini" id="resort">↻ Most wanted</button>
     </div>
@@ -154,6 +184,7 @@
       <button class="navbtn" id="next" aria-label="Next place">›</button>
     </div>
   </div>
+  <div id="shop"></div>
 </div>
 
 <div class="ov" id="gate" style="display:none">
@@ -207,6 +238,12 @@ function renderWho(){
     ? `You’re <b>${esc(voter)}</b> · <a id="rename">change</a>`
     : `<a id="rename">add your name</a>`;
   $("#rename").onclick=()=>showGate(voter);
+  syncShopTab();
+}
+function syncShopTab(){
+  const admin = voter===STAY_ADMIN;
+  $("#tab-shop").style.display = admin ? "" : "none";
+  if(!admin && $("#shop").style.display==="block") showView("list");
 }
 
 async function loadTrips(){
@@ -580,16 +617,85 @@ function jumpTo(p){
   if(i>=0){ goTo(i); const el=slides[i]; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 }
 function showView(v){
-  const onMap=v==="map";
+  const onMap=v==="map", onShop=v==="shop";
   $("#map").style.display=onMap?"block":"none";
-  $("#list").style.display=onMap?"none":"block";
+  $("#list").style.display=(onMap||onShop)?"none":"block";
+  $("#shop").style.display=onShop?"block":"none";
   $("#tab-map").classList.toggle("on",onMap);
-  $("#tab-list").classList.toggle("on",!onMap);
+  $("#tab-shop").classList.toggle("on",onShop);
+  $("#tab-list").classList.toggle("on",!onMap&&!onShop);
+  ["#cats","#count","#staybar","#resort"].forEach(s=>{ const el=$(s); if(el) el.style.display=onShop?"none":""; });
   if(onMap){ if(!map) initMap(); setTimeout(()=>map.invalidateSize(),60); }
+  if(onShop) renderShop();
 }
 $("#tab-list").onclick=()=>showView("list");
 $("#tab-map").onclick=()=>showView("map");
+$("#tab-shop").onclick=()=>showView("shop");
 $("#resort").onclick=()=>renderCarousel(true);
+
+// ---- Shop: personal checklist, only shown to STAY_ADMIN ----
+const SHOP_KEY="wwg_shop_v1";
+let shopState=JSON.parse(localStorage.getItem(SHOP_KEY)||"{}");
+const SHOP=[
+ {k:"Watsons", note:"in every mall", color:"#0aa5a0", items:[
+   {id:"w1",nm:"Watsons Glutathione Serum Lotion",meta:"330 ml · Luminous Smooth",qty:6,unit:167,total:1002,flag:"Watsons own brand — only here"},
+   {id:"w2",nm:"Y.O.U Barrier Shield Calming Cream",meta:"jar · ceramide",qty:2,unit:289,total:578},
+   {id:"w3",nm:"Pantene Miracles Collagen Repair Mask",meta:"170 ml · hair mask",qty:3,unit:95,total:285,flag:"฿89–98 each"},
+   {id:"w4",nm:"Senka Perfect Whip Collagen-in",meta:"face foam",qty:1,unit:159,total:159},
+   {id:"w5",nm:"Watsons Dream Bright Good Night Gel Mask",meta:"25 ml pouch",qty:20,unit:27,total:540,flag:"buy more if discounted"}
+ ]},
+ {k:"7-Eleven", note:"every corner", color:"#e2711d", items:[
+   {id:"s1",nm:"Vaseline Gluta-Hya Dewy Radiance Lotion",meta:"big tube",qty:5,unit:169,total:845},
+   {id:"s2",nm:"Fresh Doze Collagen 2000mg + Gluta + Vit C",meta:"box of 6 · Grape Kyoho",qty:1,unit:95,total:95,ok:"✓ ฿95 — also at Watsons"}
+ ]},
+ {k:"Pratunam Market", note:"best prices — buy extra if cheap", color:"#8a4fb3", items:[
+   {id:"p1",nm:"Sampao Thong Green Herbal Balm",meta:"200 ml jar",qty:6,unit:70,total:420,flag:"confirm ฿70/jar"},
+   {id:"p2",nm:"Grace Mangosteen +C&E Deodorant Stick",meta:"big · alum/crystal",qty:3,unit:70,total:210,flag:"big size likely here, not 7-11"},
+   {id:"p3",nm:"Poy-Sian Nasal Inhaler",meta:"pack of 6",qty:1,unit:100,total:100,ok:"฿100 for the pack"}
+ ]}
+];
+function renderShop(){
+  let h=`<div class="sh-head"><h2>🛍️ Bangkok shopping list</h2>
+    <div class="sh-sub">10 items · tap to tick off · saves on this device</div>
+    <div class="sh-bar">
+      <div class="sh-stat"><b id="sh-done">0/10</b><span>Items</span></div>
+      <div class="sh-stat"><b id="sh-spent">฿0</b><span>Ticked</span></div>
+      <div class="sh-stat"><b>฿4,234</b><span>Est. total</span></div>
+    </div></div>`;
+  for(const g of SHOP){
+    h+=`<div class="sh-store"><div class="sh-shead"><span class="sh-dot" style="background:${g.color}"></span>${esc(g.k)} <small>· ${esc(g.note)}</small></div>`;
+    for(const it of g.items){
+      const done=shopState[it.id]?"done":"";
+      const qty=it.qty>1?`<span class="sh-qty">×${it.qty}</span> `:"";
+      const flag=it.ok?`<div class="sh-note ok">${esc(it.ok)}</div>`:(it.flag?`<div class="sh-note">⚠️ ${esc(it.flag)}</div>`:"");
+      h+=`<div class="sh-item ${done}" data-id="${it.id}" onclick="shopToggle('${it.id}')">
+        <div class="sh-box">✓</div>
+        <div class="sh-body"><div class="sh-nm">${esc(it.nm)}</div><div class="sh-meta">${qty}${esc(it.meta)}</div>${flag}</div>
+        <div class="sh-price">฿${it.total.toLocaleString()}<small>${it.qty>1?"฿"+it.unit+" ea":""}</small></div>
+      </div>`;
+    }
+    h+=`</div>`;
+  }
+  h+=`<div class="sh-tips"><h3>📝 Tips</h3>
+    <p>• <b>Watsons</b> is in every mall; <b>7-Eleven</b> on every corner; <b>Pratunam market</b> is the main shopping stop (a bit of a trek from your stay — pair it with a map day).</p>
+    <p>• <b>Check Watsons offers</b> — if something's discounted, grab extra (especially the gel-mask pouches).</p>
+    <p>• Items 1 &amp; 5 are <b>Watsons' own brand</b> — only at Watsons.</p></div>
+    <button class="sh-reset" onclick="shopReset()">Reset all ticks</button>`;
+  $("#shop").innerHTML=h;
+  shopStats();
+}
+function shopToggle(id){
+  shopState[id]=!shopState[id]; localStorage.setItem(SHOP_KEY,JSON.stringify(shopState));
+  const row=$("#shop").querySelector(`.sh-item[data-id="${id}"]`); if(row) row.classList.toggle("done",!!shopState[id]);
+  shopStats();
+}
+function shopStats(){
+  let n=0,spent=0,all=0;
+  for(const g of SHOP)for(const it of g.items){all++; if(shopState[it.id]){n++;spent+=it.total;}}
+  const d=$("#sh-done"), s=$("#sh-spent");
+  if(d) d.textContent=n+"/"+all; if(s) s.textContent="฿"+spent.toLocaleString();
+}
+function shopReset(){ shopState={}; localStorage.removeItem(SHOP_KEY); renderShop(); }
 
 function subscribe(){
   if(!sb) return;
