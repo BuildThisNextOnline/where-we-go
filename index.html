@@ -35,6 +35,30 @@
   .mini{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;
     font-size:12px;font-weight:600;cursor:pointer;color:var(--muted)}
   .mini.on{background:#1f7a4d;border-color:#1f7a4d;color:#fff}
+  #plan{padding:0 2px}
+  .plan-intro{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .plan-intro h3{margin:0 0 6px;font-size:16px}
+  .plan-intro p{margin:0 0 12px;font-size:13px;color:var(--muted)}
+  .plan-dateset{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+  .plan-dateset label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+  .plan-dateset input{border:1px solid var(--line);border-radius:8px;padding:8px;font-size:14px;background:#fff}
+  .plan-dateset button{border:none;background:var(--accent);color:#fff;border-radius:999px;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer}
+  .plan-dateset button.ghost{background:#efece4;color:#55534c}
+  .plan-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;margin:2px 2px 12px}
+  .plan-edit{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:5px 11px;font-size:12px;cursor:pointer;color:var(--accent)}
+  .plan-day{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+  .plan-unsched{background:#fcf7ef;border-color:#eadfcb}
+  .plan-dayhd{font-size:14px;font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+  .plan-cnt{font-size:11px;font-weight:600;color:var(--muted);background:#efece4;border-radius:999px;padding:2px 8px}
+  .plan-empty{font-size:12px;color:var(--muted);padding:4px 0}
+  .plan-item{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+  .plan-item:first-of-type{border-top:0}
+  .plan-it-main{flex:1;min-width:0}
+  .plan-nm{margin:0;font-size:14px;font-weight:600}
+  .plan-sub{margin:1px 0 0;font-size:12px;color:var(--muted)}
+  .plan-want{font-size:11px;color:#c0392b;font-weight:600}
+  .plan-dir{font-size:12px;color:var(--accent);text-decoration:underline;white-space:nowrap}
+  .plan-move{border:1px solid var(--line);border-radius:8px;padding:5px;font-size:12px;background:#fff;max-width:96px}
   .count{font-size:12px;color:var(--muted);margin:2px 2px 10px}
   .staybar{font-size:12px;color:var(--muted);margin:0 2px 10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
   .staybar a{cursor:pointer;text-decoration:underline;color:var(--accent)}
@@ -231,6 +255,7 @@
     <div class="tabs">
       <button class="tab" id="tab-map">Map</button>
       <button class="tab on" id="tab-list">List</button>
+      <button class="tab" id="tab-plan">🗓 Plan</button>
       <button class="tab" id="tab-shop" style="display:none">🛍 Shop</button>
       <span class="spacer"></span>
       <button class="mini" id="shortlist">⭐ Shortlist</button>
@@ -252,6 +277,7 @@
     </div>
   </div>
   <div id="shop"></div>
+  <div id="plan"></div>
 </div>
 
 <div class="ov" id="gate" style="display:none">
@@ -310,6 +336,8 @@ const cardEls={};       // place.id -> card element
 let igLoaded=false;
 let activeCats=new Set(), slides=[], idx=0, scrollT=null, shortlistOn=false;
 let stay=null, dists={}, setStayMode=false, stayMarker=null;
+let tripMeta={start:null,days:0};   // trip start date (ISO) + number of days
+let plan={};                        // place_id -> day number (1-based)
 
 const $ = s=>document.querySelector(s);
 const esc = s=>{const d=document.createElement("div");d.textContent=s==null?"":s;return d.innerHTML;};
@@ -775,6 +803,100 @@ async function clearStay(){
   if(sb){ try{ await sb.from(STAY_TABLE).delete().eq("trip",trip.slug); }catch(e){} }
 }
 
+// ---- day planning (collaborative, calendar dates) ----
+const PLAN_TABLE="wwg_plan", META_TABLE="wwg_tripmeta";
+let planEditing=false;
+async function loadPlan(){
+  tripMeta={start:null,days:0}; plan={};
+  if(!sb) return;
+  try{ const m=await sb.from(META_TABLE).select("start_date,num_days").eq("trip",trip.slug).maybeSingle();
+    if(m.data){ tripMeta={start:m.data.start_date||null, days:m.data.num_days||0}; } }catch(e){}
+  try{ const pl=await sb.from(PLAN_TABLE).select("place_id,day").eq("trip",trip.slug);
+    if(pl.data) pl.data.forEach(r=>{ if(r.day) plan[r.place_id]=r.day; }); }catch(e){}
+}
+async function saveTripMeta(start,days){
+  tripMeta={start:start||null,days:days||0}; planEditing=false;
+  renderPlan();
+  if(sb){ const r=await sb.from(META_TABLE).upsert({trip:trip.slug,start_date:start||null,num_days:days||0,updated_at:new Date().toISOString()},{onConflict:"trip"});
+          if(r && r.error){ $("#offline").style.display="block"; } }
+}
+async function assignDay(p,day){
+  const key=pid(p);
+  if(day) plan[key]=day; else delete plan[key];
+  renderPlan();
+  if(sb){ try{
+    if(day) await sb.from(PLAN_TABLE).upsert({place_id:key,trip:trip.slug,day,updated_at:new Date().toISOString()},{onConflict:"place_id"});
+    else await sb.from(PLAN_TABLE).delete().eq("place_id",key);
+  }catch(e){} }
+}
+function dayLabel(i){
+  if(!tripMeta.start) return `Day ${i}`;
+  const d=new Date(tripMeta.start+"T00:00:00"); if(isNaN(d)) return `Day ${i}`;
+  d.setDate(d.getDate()+(i-1));
+  return `Day ${i} · ${d.toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"})}`;
+}
+function dayOptions(cur){
+  let o=`<option value="0">— no day —</option>`;
+  for(let i=1;i<=tripMeta.days;i++) o+=`<option value="${i}"${cur===i?" selected":""}>Day ${i}</option>`;
+  return o;
+}
+function renderPlan(){
+  const host=$("#plan"); if(!host) return;
+  if(!tripMeta.days || planEditing){
+    host.innerHTML=`
+      <div class="plan-intro">
+        <h3>Plan your days</h3>
+        <p>Set your trip dates, then slot the places everyone wants into each day. Anyone can plan — it syncs for the whole group.</p>
+        <div class="plan-dateset">
+          <label>Start date<input type="date" id="pl-start" value="${esc(tripMeta.start||"")}"></label>
+          <label>How many days<input type="number" id="pl-days" min="1" max="30" value="${tripMeta.days||4}"></label>
+          <button id="pl-save">${tripMeta.days?"Save dates":"Start planning"}</button>
+          ${tripMeta.days?`<button class="ghost" id="pl-cancel">Cancel</button>`:""}
+        </div>
+      </div>`;
+    return;
+  }
+  const dirBase=p=>`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
+  const startTxt=tripMeta.start?` from ${new Date(tripMeta.start+"T00:00:00").toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"})}`:"";
+  let html=`<div class="plan-head"><div><b>Trip plan</b> · ${tripMeta.days} day${tripMeta.days>1?"s":""}${startTxt}</div><button class="plan-edit" id="pl-edit">edit dates</button></div>`;
+  for(let i=1;i<=tripMeta.days;i++){
+    const inDay=places.filter(p=>(plan[pid(p)]||0)===i).sort((a,b)=>(dists[pid(a)]??1e9)-(dists[pid(b)]??1e9));
+    html+=`<div class="plan-day"><div class="plan-dayhd">${esc(dayLabel(i))} <span class="plan-cnt">${inDay.length} place${inDay.length!==1?"s":""}</span></div>`;
+    if(!inDay.length) html+=`<div class="plan-empty">Nothing here yet.</div>`;
+    else inDay.forEach(p=>{
+      const dkm=dists[pid(p)]!=null?`${dists[pid(p)].toFixed(1)} km from stay`:"";
+      html+=`<div class="plan-item"><span class="dot" style="background:${esc(p.color)}"></span>
+        <div class="plan-it-main"><p class="plan-nm">${esc(p.name)}</p><p class="plan-sub">${esc(p.cat)}${dkm?` · ${esc(dkm)}`:""}</p></div>
+        <a class="plan-dir" href="${esc(dirBase(p))}" target="_blank" rel="noopener">Directions</a>
+        <select class="plan-move" data-id="${esc(String(p.id))}">${dayOptions(i)}</select></div>`;
+    });
+    html+=`</div>`;
+  }
+  const wantUn=places.filter(p=>wantCount(p)>0 && !(plan[pid(p)]||0)).sort((a,b)=>wantCount(b)-wantCount(a));
+  html+=`<div class="plan-day plan-unsched"><div class="plan-dayhd">⭐ Wanted · not scheduled <span class="plan-cnt">${wantUn.length}</span></div>`;
+  if(!wantUn.length) html+=`<div class="plan-empty">Every wanted place is scheduled. 🎉</div>`;
+  else wantUn.forEach(p=>{
+    html+=`<div class="plan-item"><span class="dot" style="background:${esc(p.color)}"></span>
+      <div class="plan-it-main"><p class="plan-nm">${esc(p.name)} <span class="plan-want">♥ ${wantCount(p)}</span></p><p class="plan-sub">${esc(p.cat)}</p></div>
+      <select class="plan-move" data-id="${esc(String(p.id))}">${dayOptions(0)}</select></div>`;
+  });
+  html+=`</div>`;
+  host.innerHTML=html;
+}
+$("#plan").addEventListener("click",e=>{
+  if(e.target.id==="pl-save"){
+    const d=parseInt($("#pl-days").value,10)||0; if(d<1){ $("#pl-days").focus(); return; }
+    saveTripMeta($("#pl-start").value||null, d); return;
+  }
+  if(e.target.id==="pl-edit"){ planEditing=true; renderPlan(); return; }
+  if(e.target.id==="pl-cancel"){ planEditing=false; renderPlan(); return; }
+});
+$("#plan").addEventListener("change",e=>{
+  const sel=e.target.closest(".plan-move"); if(!sel) return;
+  const p=places.find(x=>String(x.id)===sel.dataset.id); if(!p) return;
+  assignDay(p, parseInt(sel.value,10)||0);
+});
+
 // map
 let map=null, markers={};
 function initMap(){
@@ -811,19 +933,24 @@ function jumpTo(p){
 }
 function showView(v){
   try{ localStorage.setItem("wwg_view",v); }catch(e){}
-  const onMap=v==="map", onShop=v==="shop";
+  const onMap=v==="map", onShop=v==="shop", onPlan=v==="plan";
   $("#map").style.display=onMap?"block":"none";
-  $("#list").style.display=(onMap||onShop)?"none":"block";
+  $("#list").style.display=(onMap||onShop||onPlan)?"none":"block";
   $("#shop").style.display=onShop?"block":"none";
+  $("#plan").style.display=onPlan?"block":"none";
   $("#tab-map").classList.toggle("on",onMap);
   $("#tab-shop").classList.toggle("on",onShop);
-  $("#tab-list").classList.toggle("on",!onMap&&!onShop);
-  ["#cats","#count","#staybar","#shortlist","#addplace"].forEach(s=>{ const el=$(s); if(el) el.style.display=onShop?"none":""; });
+  $("#tab-plan").classList.toggle("on",onPlan);
+  $("#tab-list").classList.toggle("on",!onMap&&!onShop&&!onPlan);
+  const hideList=onShop||onPlan;
+  ["#cats","#count","#staybar","#shortlist","#addplace"].forEach(s=>{ const el=$(s); if(el) el.style.display=hideList?"none":""; });
   if(onMap){ if(!map) initMap(); setTimeout(()=>map.invalidateSize(),60); }
   if(onShop) renderShop();
+  if(onPlan) renderPlan();
 }
 $("#tab-list").onclick=()=>showView("list");
 $("#tab-map").onclick=()=>showView("map");
+$("#tab-plan").onclick=()=>showView("plan");
 $("#tab-shop").onclick=()=>showView("shop");
 $("#shortlist").onclick=()=>{ shortlistOn=!shortlistOn; $("#shortlist").classList.toggle("on",shortlistOn); renderCarousel(true); updateCount(); };
 
@@ -1078,6 +1205,12 @@ function subscribe(){
       await refreshUserPlaces(); await loadVotes();
       renderCats(); if(map) places.forEach(p=>{ if(!markers[p.id]) addMarker(p); });
       places.forEach(updateTally); renderCarousel(true); updateMarkers(); updateCount();
+    })
+    .on("postgres_changes",{event:"*",schema:"public",table:"wwg_plan",filter:`trip=eq.${trip.slug}`},async()=>{
+      await loadPlan(); renderPlan();
+    })
+    .on("postgres_changes",{event:"*",schema:"public",table:"wwg_tripmeta",filter:`trip=eq.${trip.slug}`},async()=>{
+      await loadPlan(); renderPlan();
     }).subscribe();
 }
 
@@ -1085,6 +1218,7 @@ async function selectTrip(slug){
   for(const k in cardEls) delete cardEls[k];
   if(map){ map.remove(); map=null; markers={}; }
   stay=null; dists={}; stayMarker=null; setStayMode=false;
+  tripMeta={start:null,days:0}; plan={}; planEditing=false;
   await loadTripData(slug);
   await loadUserPlaces();
   await loadVotes();
@@ -1092,6 +1226,8 @@ async function selectTrip(slug){
   renderCarousel(true);
   showView(localStorage.getItem("wwg_view")||"list");
   await loadStay();
+  await loadPlan();
+  renderPlan();
   subscribe();
 }
 
