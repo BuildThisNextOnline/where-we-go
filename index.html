@@ -68,6 +68,9 @@
   .plan-want{font-size:11px;color:#c0392b;font-weight:600}
   .plan-dir{font-size:12px;color:var(--accent);text-decoration:underline;white-space:nowrap}
   .plan-move{border:1px solid var(--line);border-radius:8px;padding:5px;font-size:12px;background:#fff;max-width:96px}
+  .plan-reorder{display:flex;flex-direction:column;gap:2px}
+  .plan-up,.plan-down{border:1px solid var(--line);background:#fff;border-radius:6px;width:26px;height:20px;line-height:1;font-size:12px;cursor:pointer;color:var(--ink);padding:0;display:flex;align-items:center;justify-content:center}
+  .plan-up:disabled,.plan-down:disabled{opacity:.3;cursor:default}
   .count{font-size:12px;color:var(--muted);margin:2px 2px 10px}
   .staybar{font-size:12px;color:var(--muted);margin:0 2px 10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
   .staybar a{cursor:pointer;text-decoration:underline;color:var(--accent)}
@@ -348,6 +351,7 @@ let activeCats=new Set(), slides=[], idx=0, scrollT=null, shortlistOn=false;
 let stay=null, dists={}, setStayMode=false, stayMarker=null;
 let tripMeta={start:null,days:0};   // trip start date (ISO) + number of days
 let plan={};                        // place_id -> day number (1-based)
+let planOrd={};                     // place_id -> order within its day
 
 const $ = s=>document.querySelector(s);
 const esc = s=>{const d=document.createElement("div");d.textContent=s==null?"":s;return d.innerHTML;};
@@ -533,11 +537,11 @@ function renderCarousel(sort){
 function renderShortlist(){
   const host=$("#shortlistview"); if(!host) return;
   const arr=places.filter(p=>wantCount(p)>0 && activeCats.has(p.cat))
-    .sort((a,b)=> wantCount(b)-wantCount(a) || (dists[pid(a)]??1e9)-(dists[pid(b)]??1e9) || a.name.localeCompare(b.name));
+    .sort((a,b)=> wantCount(b)-wantCount(a) || distKm(a)-distKm(b) || a.name.localeCompare(b.name));
   if(!arr.length){ host.innerHTML=`<div class="sl-empty">No wants yet. Tap 💚 Want on places you like — the group’s most-wanted places collect here.</div>`; return; }
   const m=totalVoters();
   host.innerHTML=arr.map(p=>{
-    const d=dists[pid(p)], dtxt=d!=null?`${d.toFixed(1)} km from stay`:"";
+    const dtxt=distTxt(p);
     const day=plan[pid(p)], daytxt=day?`🗓 ${dayLabel(day).split(" · ")[0]}`:"";
     const reel=(p.reels&&p.reels.length)?`<span class="sl-reel">▶ reel</span>`:"";
     const sub=[esc(p.cat), dtxt&&esc(dtxt), daytxt, reel].filter(Boolean).join(" · ");
@@ -841,12 +845,26 @@ async function clearStay(){
 const PLAN_TABLE="wwg_plan", META_TABLE="wwg_tripmeta";
 let planEditing=false;
 async function loadPlan(){
-  tripMeta={start:null,days:0}; plan={};
+  tripMeta={start:null,days:0}; plan={}; planOrd={};
   if(!sb) return;
   try{ const m=await sb.from(META_TABLE).select("start_date,num_days").eq("trip",trip.slug).maybeSingle();
     if(m.data){ tripMeta={start:m.data.start_date||null, days:m.data.num_days||0}; } }catch(e){}
-  try{ const pl=await sb.from(PLAN_TABLE).select("place_id,day").eq("trip",trip.slug);
-    if(pl.data) pl.data.forEach(r=>{ if(r.day) plan[r.place_id]=r.day; }); }catch(e){}
+  try{ const pl=await sb.from(PLAN_TABLE).select("place_id,day,ord").eq("trip",trip.slug);
+    if(pl.data) pl.data.forEach(r=>{ if(r.day){ plan[r.place_id]=r.day; if(r.ord!=null) planOrd[r.place_id]=r.ord; } }); }catch(e){}
+}
+function distKm(p){ const d=dists[p.id]; return d?d.km:1e9; }
+function distTxt(p){ const d=dists[p.id]; return d?`${d.km.toFixed(1)} km · ${Math.round(d.min)} min from stay${d.approx?" (direct)":""}`:""; }
+function ordKey(p){ const o=planOrd[pid(p)]; return o==null?1e6:o; }
+function dayCmp(a,b){ return ordKey(a)-ordKey(b) || distKm(a)-distKm(b) || a.name.localeCompare(b.name); }
+async function moveInDay(p,dir){
+  const day=plan[pid(p)]; if(!day) return;
+  const list=places.filter(x=>plan[pid(x)]===day).sort(dayCmp);
+  const i=list.findIndex(x=>x.id===p.id), j=i+dir;
+  if(j<0||j>=list.length) return;
+  const t=list[i]; list[i]=list[j]; list[j]=t;
+  const rows=list.map((x,k)=>{ planOrd[pid(x)]=k; return {place_id:pid(x),trip:trip.slug,day,ord:k,updated_at:new Date().toISOString()}; });
+  renderPlan();
+  if(sb){ try{ await sb.from(PLAN_TABLE).upsert(rows,{onConflict:"place_id"}); }catch(e){} }
 }
 async function saveTripMeta(start,days){
   tripMeta={start:start||null,days:days||0}; planEditing=false;
@@ -856,10 +874,14 @@ async function saveTripMeta(start,days){
 }
 async function assignDay(p,day){
   const key=pid(p);
-  if(day) plan[key]=day; else delete plan[key];
+  if(day){
+    plan[key]=day;
+    const maxo=places.filter(x=>plan[pid(x)]===day && pid(x)!==key).reduce((m,x)=>Math.max(m, planOrd[pid(x)]??-1), -1);
+    planOrd[key]=maxo+1;
+  } else { delete plan[key]; delete planOrd[key]; }
   renderPlan();
   if(sb){ try{
-    if(day) await sb.from(PLAN_TABLE).upsert({place_id:key,trip:trip.slug,day,updated_at:new Date().toISOString()},{onConflict:"place_id"});
+    if(day) await sb.from(PLAN_TABLE).upsert({place_id:key,trip:trip.slug,day,ord:planOrd[key],updated_at:new Date().toISOString()},{onConflict:"place_id"});
     else await sb.from(PLAN_TABLE).delete().eq("place_id",key);
   }catch(e){} }
 }
@@ -894,13 +916,16 @@ function renderPlan(){
   const startTxt=tripMeta.start?` from ${new Date(tripMeta.start+"T00:00:00").toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"})}`:"";
   let html=`<div class="plan-head"><div><b>Trip plan</b> · ${tripMeta.days} day${tripMeta.days>1?"s":""}${startTxt}</div><button class="plan-edit" id="pl-edit">edit dates</button></div>`;
   for(let i=1;i<=tripMeta.days;i++){
-    const inDay=places.filter(p=>(plan[pid(p)]||0)===i).sort((a,b)=>(dists[pid(a)]??1e9)-(dists[pid(b)]??1e9));
+    const inDay=places.filter(p=>(plan[pid(p)]||0)===i).sort(dayCmp);
     html+=`<div class="plan-day"><div class="plan-dayhd">${esc(dayLabel(i))} <span class="plan-cnt">${inDay.length} place${inDay.length!==1?"s":""}</span></div>`;
     if(!inDay.length) html+=`<div class="plan-empty">Nothing here yet.</div>`;
-    else inDay.forEach(p=>{
-      const dkm=dists[pid(p)]!=null?`${dists[pid(p)].toFixed(1)} km from stay`:"";
-      html+=`<div class="plan-item"><span class="dot" style="background:${esc(p.color)}"></span>
-        <div class="plan-it-main"><p class="plan-nm">${esc(p.name)}</p><p class="plan-sub">${esc(p.cat)}${dkm?` · ${esc(dkm)}`:""}</p></div>
+    else inDay.forEach((p,k)=>{
+      const dtxt=distTxt(p);
+      const reorder=inDay.length>1?`<div class="plan-reorder">
+        <button class="plan-up" data-id="${esc(String(p.id))}"${k===0?" disabled":""} aria-label="Move up">↑</button>
+        <button class="plan-down" data-id="${esc(String(p.id))}"${k===inDay.length-1?" disabled":""} aria-label="Move down">↓</button></div>`:"";
+      html+=`<div class="plan-item">${reorder}<span class="dot" style="background:${esc(p.color)}"></span>
+        <div class="plan-it-main"><p class="plan-nm">${esc(p.name)}</p><p class="plan-sub">${esc(p.cat)}${dtxt?` · ${esc(dtxt)}`:""}</p></div>
         <a class="plan-dir" href="${esc(dirBase(p))}" target="_blank" rel="noopener">Directions</a>
         <select class="plan-move" data-id="${esc(String(p.id))}">${dayOptions(i)}</select></div>`;
     });
@@ -924,6 +949,11 @@ $("#plan").addEventListener("click",e=>{
   }
   if(e.target.id==="pl-edit"){ planEditing=true; renderPlan(); return; }
   if(e.target.id==="pl-cancel"){ planEditing=false; renderPlan(); return; }
+  const mv=e.target.closest(".plan-up,.plan-down"); if(mv && !mv.disabled){
+    const p=places.find(x=>String(x.id)===mv.dataset.id);
+    if(p) moveInDay(p, mv.classList.contains("plan-up")?-1:1);
+    return;
+  }
 });
 $("#plan").addEventListener("change",e=>{
   const sel=e.target.closest(".plan-move"); if(!sel) return;
@@ -1259,7 +1289,7 @@ async function selectTrip(slug){
   for(const k in cardEls) delete cardEls[k];
   if(map){ map.remove(); map=null; markers={}; }
   stay=null; dists={}; stayMarker=null; setStayMode=false;
-  tripMeta={start:null,days:0}; plan={}; planEditing=false;
+  tripMeta={start:null,days:0}; plan={}; planOrd={}; planEditing=false;
   await loadTripData(slug);
   await loadUserPlaces();
   await loadVotes();
