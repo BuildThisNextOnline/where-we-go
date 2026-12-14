@@ -34,6 +34,7 @@
   .spacer{flex:1}
   .mini{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;
     font-size:12px;font-weight:600;cursor:pointer;color:var(--muted)}
+  .mini.on{background:#1f7a4d;border-color:#1f7a4d;color:#fff}
   .count{font-size:12px;color:var(--muted);margin:2px 2px 10px}
   .staybar{font-size:12px;color:var(--muted);margin:0 2px 10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
   .staybar a{cursor:pointer;text-decoration:underline;color:var(--accent)}
@@ -232,7 +233,7 @@
       <button class="tab on" id="tab-list">List</button>
       <button class="tab" id="tab-shop" style="display:none">🛍 Shop</button>
       <span class="spacer"></span>
-      <button class="mini" id="resort">↻ Most wanted</button>
+      <button class="mini" id="shortlist">⭐ Shortlist</button>
       <button class="mini" id="addplace">＋ Add place</button>
     </div>
     <div class="cats" id="cats"></div>
@@ -307,7 +308,7 @@ let allTrips=[], currentChannel=null;
 let votes={};           // place_id -> {want:Set,maybe:Set,skip:Set}
 const cardEls={};       // place.id -> card element
 let igLoaded=false;
-let activeCats=new Set(), slides=[], idx=0, scrollT=null;
+let activeCats=new Set(), slides=[], idx=0, scrollT=null, shortlistOn=false;
 let stay=null, dists={}, setStayMode=false, stayMarker=null;
 
 const $ = s=>document.querySelector(s);
@@ -482,9 +483,14 @@ function applyMapFilter(){
 function renderCarousel(sort){
   const track=$("#track");
   let arr=places.filter(p=>activeCats.has(p.cat));
-  if(sort) arr.sort((a,b)=> wantCount(b)-wantCount(a) || a.name.localeCompare(b.name));
+  if(shortlistOn) arr=arr.filter(p=>wantCount(p)>0);
+  if(sort||shortlistOn) arr.sort((a,b)=> wantCount(b)-wantCount(a) || a.name.localeCompare(b.name));
   track.innerHTML="";
-  if(!arr.length){ track.innerHTML=`<div class="empty">No places in the chosen categories — tap a category above.</div>`; slides=[]; idx=0; updatePos(); updateCount(); return; }
+  if(!arr.length){
+    track.innerHTML=`<div class="empty">${shortlistOn
+      ? "No wants yet. Tap 💚 Want on places you like — the group’s most-wanted places collect here as a shortlist."
+      : "No places in the chosen categories — tap a category above."}</div>`;
+    slides=[]; idx=0; updatePos(); updateCount(); return; }
   arr.forEach(p=> track.appendChild(cardEls[p.id]||buildCard(p)));
   arr.forEach(updateTally);
   slides=[...track.querySelectorAll(".card")];
@@ -514,7 +520,15 @@ window.addEventListener("keydown",e=>{
   if($("#list").style.display==="none") return;
   if(e.key==="ArrowLeft") goTo(idx-1); else if(e.key==="ArrowRight") goTo(idx+1);
 });
+function totalVoters(){ const s=new Set(); places.forEach(p=>CHOICES.forEach(c=>votes[pid(p)][c].forEach(v=>s.add(v)))); return s.size; }
 function updateCount(){
+  if(shortlistOn){
+    const n=places.filter(p=>wantCount(p)>0).length, m=totalVoters();
+    $("#count").textContent = n
+      ? `Shortlist · ${n} place${n>1?"s":""} someone wants · from ${m} voter${m>1?"s":""}. Sorted by most-wanted.`
+      : `Shortlist · no wants yet.`;
+    return;
+  }
   const mine=places.filter(p=>CHOICES.some(c=>votes[pid(p)][c].has(voter))).length;
   $("#count").textContent = voter ? `You’ve voted on ${mine} of ${places.length}.` : `${places.length} places.`;
 }
@@ -804,14 +818,14 @@ function showView(v){
   $("#tab-map").classList.toggle("on",onMap);
   $("#tab-shop").classList.toggle("on",onShop);
   $("#tab-list").classList.toggle("on",!onMap&&!onShop);
-  ["#cats","#count","#staybar","#resort","#addplace"].forEach(s=>{ const el=$(s); if(el) el.style.display=onShop?"none":""; });
+  ["#cats","#count","#staybar","#shortlist","#addplace"].forEach(s=>{ const el=$(s); if(el) el.style.display=onShop?"none":""; });
   if(onMap){ if(!map) initMap(); setTimeout(()=>map.invalidateSize(),60); }
   if(onShop) renderShop();
 }
 $("#tab-list").onclick=()=>showView("list");
 $("#tab-map").onclick=()=>showView("map");
 $("#tab-shop").onclick=()=>showView("shop");
-$("#resort").onclick=()=>renderCarousel(true);
+$("#shortlist").onclick=()=>{ shortlistOn=!shortlistOn; $("#shortlist").classList.toggle("on",shortlistOn); renderCarousel(true); updateCount(); };
 
 // ---- Shop: personal checklist, only shown to STAY_ADMIN ----
 const SHOP_KEY="wwg_shop_v3";
