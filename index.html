@@ -35,6 +35,15 @@
   .mini{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;
     font-size:12px;font-weight:600;cursor:pointer;color:var(--muted)}
   .mini.on{background:#1f7a4d;border-color:#1f7a4d;color:#fff}
+  #shortlistview{padding:2px}
+  .sl-row{display:flex;align-items:center;gap:10px;padding:11px 10px;background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:8px;cursor:pointer}
+  .sl-main{flex:1;min-width:0}
+  .sl-nm{margin:0;font-size:15px;font-weight:600}
+  .sl-sub{margin:2px 0 0;font-size:12px;color:var(--muted)}
+  .sl-reel{color:#c13584;font-weight:600}
+  .sl-want{font-size:13px;font-weight:700;color:#c0392b;white-space:nowrap}
+  .sl-dir{font-size:12px;color:var(--accent);text-decoration:underline;white-space:nowrap}
+  .sl-empty{text-align:center;color:var(--muted);font-size:13px;padding:30px 12px}
   #plan{padding:0 2px}
   .plan-intro{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
   .plan-intro h3{margin:0 0 6px;font-size:16px}
@@ -275,6 +284,7 @@
       <span class="pos" id="pos"></span>
       <button class="navbtn" id="next" aria-label="Next place">›</button>
     </div>
+    <div id="shortlistview" style="display:none"></div>
   </div>
   <div id="shop"></div>
   <div id="plan"></div>
@@ -511,18 +521,42 @@ function applyMapFilter(){
 function renderCarousel(sort){
   const track=$("#track");
   let arr=places.filter(p=>activeCats.has(p.cat));
-  if(shortlistOn) arr=arr.filter(p=>wantCount(p)>0);
-  if(sort||shortlistOn) arr.sort((a,b)=> wantCount(b)-wantCount(a) || a.name.localeCompare(b.name));
+  if(sort) arr.sort((a,b)=> wantCount(b)-wantCount(a) || a.name.localeCompare(b.name));
   track.innerHTML="";
-  if(!arr.length){
-    track.innerHTML=`<div class="empty">${shortlistOn
-      ? "No wants yet. Tap 💚 Want on places you like — the group’s most-wanted places collect here as a shortlist."
-      : "No places in the chosen categories — tap a category above."}</div>`;
-    slides=[]; idx=0; updatePos(); updateCount(); return; }
+  if(!arr.length){ track.innerHTML=`<div class="empty">No places in the chosen categories — tap a category above.</div>`; slides=[]; idx=0; updatePos(); updateCount(); if(shortlistOn) renderShortlist(); return; }
   arr.forEach(p=> track.appendChild(cardEls[p.id]||buildCard(p)));
   arr.forEach(updateTally);
   slides=[...track.querySelectorAll(".card")];
   idx=0; track.scrollTo({left:0}); updatePos(); updateCount(); refreshStayLines();
+  if(shortlistOn) renderShortlist();
+}
+function renderShortlist(){
+  const host=$("#shortlistview"); if(!host) return;
+  const arr=places.filter(p=>wantCount(p)>0 && activeCats.has(p.cat))
+    .sort((a,b)=> wantCount(b)-wantCount(a) || (dists[pid(a)]??1e9)-(dists[pid(b)]??1e9) || a.name.localeCompare(b.name));
+  if(!arr.length){ host.innerHTML=`<div class="sl-empty">No wants yet. Tap 💚 Want on places you like — the group’s most-wanted places collect here.</div>`; return; }
+  const m=totalVoters();
+  host.innerHTML=arr.map(p=>{
+    const d=dists[pid(p)], dtxt=d!=null?`${d.toFixed(1)} km from stay`:"";
+    const day=plan[pid(p)], daytxt=day?`🗓 ${dayLabel(day).split(" · ")[0]}`:"";
+    const reel=(p.reels&&p.reels.length)?`<span class="sl-reel">▶ reel</span>`:"";
+    const sub=[esc(p.cat), dtxt&&esc(dtxt), daytxt, reel].filter(Boolean).join(" · ");
+    const dir=`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
+    return `<div class="sl-row" data-id="${esc(String(p.id))}">
+      <span class="dot" style="background:${esc(p.color)}"></span>
+      <div class="sl-main"><p class="sl-nm">${esc(p.name)}</p><p class="sl-sub">${sub}</p></div>
+      <span class="sl-want">♥ ${wantCount(p)}${m>1?` / ${m}`:""}</span>
+      <a class="sl-dir" href="${esc(dir)}" target="_blank" rel="noopener">Directions</a>
+    </div>`;
+  }).join("");
+}
+function renderListView(){
+  const on=shortlistOn;
+  $("#track").style.display=on?"none":"";
+  const nav=$(".nav"); if(nav) nav.style.display=on?"none":"";
+  $("#shortlistview").style.display=on?"block":"none";
+  if(on) renderShortlist(); else renderCarousel(true);
+  updateCount();
 }
 function goTo(i){
   if(!slides.length) return;
@@ -947,12 +981,19 @@ function showView(v){
   if(onMap){ if(!map) initMap(); setTimeout(()=>map.invalidateSize(),60); }
   if(onShop) renderShop();
   if(onPlan) renderPlan();
+  if(!onMap&&!onShop&&!onPlan){ $("#track").style.display=shortlistOn?"none":""; const nav=$(".nav"); if(nav) nav.style.display=shortlistOn?"none":""; $("#shortlistview").style.display=shortlistOn?"block":"none"; if(shortlistOn) renderShortlist(); }
 }
 $("#tab-list").onclick=()=>showView("list");
 $("#tab-map").onclick=()=>showView("map");
 $("#tab-plan").onclick=()=>showView("plan");
 $("#tab-shop").onclick=()=>showView("shop");
-$("#shortlist").onclick=()=>{ shortlistOn=!shortlistOn; $("#shortlist").classList.toggle("on",shortlistOn); renderCarousel(true); updateCount(); };
+$("#shortlist").onclick=()=>{ shortlistOn=!shortlistOn; $("#shortlist").classList.toggle("on",shortlistOn); renderListView(); };
+$("#shortlistview").addEventListener("click",e=>{
+  if(e.target.closest(".sl-dir")) return;
+  const row=e.target.closest(".sl-row"); if(!row) return;
+  shortlistOn=false; $("#shortlist").classList.remove("on"); renderListView();
+  const i=slides.findIndex(c=>c.dataset.id===row.dataset.id); if(i>=0) goTo(i);
+});
 
 // ---- Shop: personal checklist, only shown to STAY_ADMIN ----
 const SHOP_KEY="wwg_shop_v3";
