@@ -134,6 +134,18 @@
   .wl[data-c=maybe] .chip{background:var(--maybe-bg);color:#8a5e10}
   .chip.me{font-weight:700;outline:1px solid rgba(0,0,0,.12)}
   .none{color:#b4b2a9}
+  .cmts{padding:4px 14px 8px;border-top:1px solid var(--line);margin-top:2px}
+  .cmt-list{display:flex;flex-direction:column;gap:6px;margin:4px 0 8px}
+  .cmt-none{color:#b4b2a9;font-size:12px}
+  .cmt{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;font-size:13px;line-height:1.45}
+  .cmt-who{font-weight:700;color:#55534c}
+  .cmt-who.me{color:var(--accent)}
+  .cmt-body{flex:1;min-width:0;word-break:break-word}
+  .cmt-del{border:none;background:transparent;color:#c0392b;font-size:12px;cursor:pointer;padding:0 2px;line-height:1}
+  .cmt-add{display:flex;gap:6px}
+  .cmt-in{flex:1;min-width:0;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:14px;background:var(--card)}
+  .cmt-send{border:1px solid var(--accent);background:var(--accent-bg);color:var(--accent);border-radius:10px;
+    padding:0 14px;font-size:13px;font-weight:600;cursor:pointer}
   .dir{display:block;margin:4px 14px 14px;text-align:center;border:1px solid var(--accent);
     background:var(--accent-bg);color:var(--accent);border-radius:10px;padding:10px 0;font-size:13px;
     font-weight:600;text-decoration:none}
@@ -337,6 +349,7 @@ const SUPABASE_URL = "https://lrmjtlqbpojiqrptkklr.supabase.co";
 const SUPABASE_KEY = "sb_publishable_ISzhFe6iTag-HZbzfUgYAQ_EerEAr3v";
 const TABLE = "bangkok_votes";
 const STAY_TABLE = "stays";
+const CMT_TABLE = "wwg_comments";
 const STAY_ADMIN = "Kamal";   // only this voter can set / move / clear the stay
 const CHOICES = ["want","maybe","skip"];
 const LABEL = {want:"Want",maybe:"Maybe",skip:"Skip"};
@@ -345,6 +358,7 @@ let sb=null; try{ sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let trip=null, places=[], voter=localStorage.getItem("wwg_voter")||"";
 let allTrips=[], currentChannel=null;
 let votes={};           // place_id -> {want:Set,maybe:Set,skip:Set}
+let comments={};        // place_id -> [{id,author,body,created_at}]
 const cardEls={};       // place.id -> card element
 let igLoaded=false;
 let activeCats=new Set(), slides=[], idx=0, scrollT=null, shortlistOn=false;
@@ -428,6 +442,73 @@ function updateTally(p){
   el.querySelector(".rank").textContent = t.want.size ? `♥ ${t.want.size}` : "";
 }
 
+async function loadComments(){
+  comments={}; places.forEach(p=>comments[pid(p)]=[]);
+  if(!sb) return;
+  try{
+    const {data,error} = await sb.from(CMT_TABLE)
+      .select("id,place_id,author,body,created_at")
+      .like("place_id",`${trip.slug}:%`).order("created_at",{ascending:true});
+    if(error) throw error;
+    data.forEach(r=>{ if(comments[r.place_id]) comments[r.place_id].push(r); });
+  }catch(e){}
+}
+
+function canRemoveComment(c){ return !!(voter && c && (c.author===voter || voter===STAY_ADMIN)); }
+
+function cmtHTML(c){
+  const mine = c.author===voter;
+  return `<div class="cmt" data-cid="${esc(String(c.id))}">`+
+    `<span class="cmt-who${mine?" me":""}">${esc(mine?"You":c.author)}</span>`+
+    `<span class="cmt-body">${esc(c.body)}</span>`+
+    (canRemoveComment(c)?`<button class="cmt-del" title="Delete comment">✕</button>`:"")+
+  `</div>`;
+}
+
+function updateComments(p){
+  const el=cardEls[p.id]; if(!el) return;
+  const list=el.querySelector(".cmt-list"); if(!list) return;
+  const arr=comments[pid(p)]||[];
+  list.innerHTML = arr.length ? arr.map(cmtHTML).join("") : `<div class="cmt-none">No comments yet.</div>`;
+  list.querySelectorAll(".cmt-del").forEach(b=> b.onclick=()=>removeComment(p, b.closest(".cmt").dataset.cid));
+}
+
+async function postComment(p){
+  if(!voter){ showGate(""); return; }
+  const el=cardEls[p.id]; if(!el) return;
+  const inp=el.querySelector(".cmt-in"); const body=(inp.value||"").trim();
+  if(!body) return;
+  if(!sb){ $("#offline").style.display="block"; return; }
+  inp.value="";
+  const row={place_id:pid(p),trip:trip.slug,author:voter,body,created_at:new Date().toISOString()};
+  const tmp={...row, id:"tmp-"+Date.now()};
+  comments[pid(p)]=(comments[pid(p)]||[]).concat(tmp);
+  updateComments(p);
+  try{
+    const {data,error}=await sb.from(CMT_TABLE).insert(row)
+      .select("id,place_id,author,body,created_at").single();
+    if(error) throw error;
+    const arr=comments[pid(p)]; const i=arr.findIndex(c=>c.id===tmp.id); if(i>=0) arr[i]=data;
+    updateComments(p); $("#offline").style.display="none";
+  }catch(e){
+    comments[pid(p)]=(comments[pid(p)]||[]).filter(c=>c.id!==tmp.id);
+    updateComments(p); inp.value=body; $("#offline").style.display="block";
+  }
+}
+
+async function removeComment(p, cid){
+  const arr=comments[pid(p)]||[]; const c=arr.find(x=>String(x.id)===String(cid));
+  if(!c || !canRemoveComment(c)) return;
+  if(!confirm("Delete this comment?")) return;
+  comments[pid(p)]=arr.filter(x=>String(x.id)!==String(cid));
+  updateComments(p);
+  if(!sb || String(cid).startsWith("tmp-")) return;
+  try{
+    const {error}=await sb.from(CMT_TABLE).delete().eq("id",cid);
+    if(error) throw error;
+  }catch(e){ await loadComments(); places.forEach(updateComments); $("#offline").style.display="block"; }
+}
+
 function buildCard(p){
   const el=document.createElement("div"); el.className="card"; el.dataset.id=p.id;
   const dir=`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
@@ -450,11 +531,20 @@ function buildCard(p){
     <div class="who-list">
       ${CHOICES.map(c=>`<div class="wl" data-c="${c}"><span class="lbl">${c}</span><span class="names"><span class="none">—</span></span></div>`).join("")}
     </div>
+    <div class="cmts">
+      <div class="cmt-list"><div class="cmt-none">No comments yet.</div></div>
+      <div class="cmt-add">
+        <input class="cmt-in" placeholder="Add a comment…" maxlength="280" autocomplete="off">
+        <button class="cmt-send">Post</button>
+      </div>
+    </div>
     <a class="dir" href="${dir}" target="_blank" rel="noopener">Directions ›</a>`;
   const rb=el.querySelector(".reelbtn"); if(rb) rb.onclick=e=>playReel(e.currentTarget,reels[0]);
   const rm=el.querySelector(".cardrm"); if(rm) rm.onclick=()=>removePlace(p);
   CHOICES.forEach(c=> el.querySelector(`.vb[data-c=${c}]`).onclick=()=>vote(p,c));
-  cardEls[p.id]=el; return el;
+  const cs=el.querySelector(".cmt-send"); if(cs) cs.onclick=()=>postComment(p);
+  const ci=el.querySelector(".cmt-in"); if(ci) ci.addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); postComment(p); } });
+  cardEls[p.id]=el; updateComments(p); return el;
 }
 
 function playReel(btn,url){
@@ -1282,6 +1372,9 @@ function subscribe(){
     })
     .on("postgres_changes",{event:"*",schema:"public",table:"wwg_tripmeta",filter:`trip=eq.${trip.slug}`},async()=>{
       await loadPlan(); renderPlan();
+    })
+    .on("postgres_changes",{event:"*",schema:"public",table:CMT_TABLE,filter:`trip=eq.${trip.slug}`},async()=>{
+      await loadComments(); places.forEach(updateComments);
     }).subscribe();
 }
 
@@ -1289,10 +1382,11 @@ async function selectTrip(slug){
   for(const k in cardEls) delete cardEls[k];
   if(map){ map.remove(); map=null; markers={}; }
   stay=null; dists={}; stayMarker=null; setStayMode=false;
-  tripMeta={start:null,days:0}; plan={}; planOrd={}; planEditing=false;
+  tripMeta={start:null,days:0}; plan={}; planOrd={}; planEditing=false; comments={};
   await loadTripData(slug);
   await loadUserPlaces();
   await loadVotes();
+  await loadComments();
   renderCats();
   renderCarousel(true);
   showView(localStorage.getItem("wwg_view")||"list");
